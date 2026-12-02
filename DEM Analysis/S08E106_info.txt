@@ -1,0 +1,8 @@
+Information for	S08E106	Digital Elevation Model
+Name of Location	:S08E106
+DEM Format		:tif
+No. of Cols		:3601	 Pixels
+No. of Rows		:3601	 Pixels
+Resolution		:30.5556	 meters
+North Edge Value	:105.9999	
+South Edge Value	:-6.9999	

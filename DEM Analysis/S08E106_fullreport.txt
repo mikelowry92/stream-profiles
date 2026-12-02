@@ -1,0 +1,19 @@
+Detailed Report for S08E106
+
+Total Streams Studied:		22
+Total Segment Studied:		1
+Maximum Segment in a Stream:	1
+Lowest Concavity in the Area:	5.1829
+Highest Concavity in the Area:	5.1829
+Lowest Steepness in the Area:	416.379
+Highest Steepness in the Area:	416.379
+Mean Concavity Value for Ksn:	0.45
+
+Streams Detail with Segment:		1
+Total Streams:			1
+Mean Concavity:		5.1829 ± 0
+Mean Steepness:		416.379 ± 0
+
+---
+
+End of Report

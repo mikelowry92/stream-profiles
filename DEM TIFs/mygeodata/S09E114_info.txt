@@ -1,0 +1,8 @@
+Information for	S09E114	Digital Elevation Model
+Name of Location	:S09E114
+DEM Format		:tif
+No. of Cols		:3601	 Pixels
+No. of Rows		:3601	 Pixels
+Resolution		:30.5556	 meters
+North Edge Value	:113.9999	
+South Edge Value	:-7.9999	
