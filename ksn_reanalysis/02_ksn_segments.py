@@ -66,15 +66,16 @@ lon, lat = tr.transform(x, y)
 R, C = np.nonzero(valid)
 glon, glat = tr.transform(T.c + (C + .5) * T.a, T.f + (R + .5) * T.e)
 tol = 0.0006
+LONMAX = float(np.round(glon.max()))
 cut_n = np.unique(db[R, C][glat > -7.0 - tol])
-cut_e = np.unique(db[R, C][glon > 108.0 - tol])
+cut_e = np.unique(db[R, C][glon > LONMAX - tol])
 cut_w = np.unique(db[R, C][glon < 106.0 + tol])
 cut_s = np.unique(db[R, C][glat < -8.0 + tol])
 node_db = db[rows, cols]
 basin_area = np.bincount(db[valid].astype(int)) * CELL**2 / 1e6
 out_ids = np.unique(outlet)
 o_lon, o_lat = lon[out_ids], lat[out_ids]
-is_edge_out = (o_lat > -7.0 - tol) | (o_lon > 108.0 - tol) | (o_lon < 106.0 + tol) | (o_lat < -8.0 + tol)
+is_edge_out = (o_lat > -7.0 - tol) | (o_lon > LONMAX - tol) | (o_lon < 106.0 + tol) | (o_lat < -8.0 + tol)
 
 df = pd.DataFrame(dict(node=np.arange(n), x=x, y=y, lon=lon, lat=lat, z=z, zc=zc, area_km2=A / 1e6, chi=chi,
                        dist_m=d, outlet=outlet, basin=node_db.astype(int), ksn=ksn, azimuth=az, sinuosity=sinu))
@@ -82,7 +83,7 @@ df['basin_km2'] = basin_area[df.basin]
 df['coastal'] = ~np.isin(df.outlet, out_ids[is_edge_out])
 df['cut_north'] = np.isin(df.basin, cut_n)
 df['cut_east'] = np.isin(df.basin, cut_e)
-df['tile'] = np.where(df.lon < 107, 'S08E106', 'S08E107')
+df['tile'] = 'S08E' + np.floor(df.lon).astype(int).astype(str)
 
 # independent segments: one node per SEG metres of distance-from-outlet along each channel
 seg_id = np.floor(d / SEG)
