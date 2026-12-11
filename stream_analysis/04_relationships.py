@@ -120,6 +120,7 @@ with rasterio.open(out / "mask.tif") as r_:
     ext = np.array([r_.bounds.left, r_.bounds.right, r_.bounds.bottom, r_.bounds.top]) / 1e3
 polys = gpd.read_file(out / "streams.gpkg", layer="basins")
 lines = gpd.read_file(out / "streams.gpkg", layer="segments_1km")
+trunks = gpd.read_file(out / "streams.gpkg", layer="trunks")
 km = lambda g: g.scale(1e-3, 1e-3, origin=(0, 0))
 aspect = (ext[3] - ext[2]) / (ext[1] - ext[0])
 
@@ -135,12 +136,12 @@ outl = pd.read_csv(out / "outlets_all.csv")
 fig, ax = plt.subplots(figsize=(11, 11 * aspect + 1.2))
 basemap(ax)
 km(polys.geometry).plot(ax=ax, facecolor="#cce3fd", edgecolor="#1757ac", linewidth=0.3)
-for (status, colour, marker) in (("selected", "#1757ac", "o"), ("cut_by_dem_edge", ORANGE, "s"), ("sea_outside_limits", "#6a4ce2", "^"), ("not_at_sea", "#ec4647", "x")):
+for (status, colour, marker) in (("selected", "#1757ac", "o"), ("cut_by_dem_edge", ORANGE, "s"), ("other_sea", "#008a17", "D"), ("sea_outside_limits", "#6a4ce2", "^"), ("not_at_sea", "#ec4647", "x")):
     o = outl[outl.status == status]
     if len(o):
         ax.scatter(o.x / 1e3, o.y / 1e3, s=10, c=colour, marker=marker, linewidths=0.6, label=f"{status.replace('_', ' ').replace('dem', 'DEM')} ({len(o)})", zorder=3)
-ax.legend(title="Channel outlets", loc="upper left", fontsize=7)
-ax.set_title(f"Basin selection: {len(polys)} basins reach the sea south of latitude {cfg['basins']['outlet_lat_max']} and are complete on the DEM", loc="left")
+ax.legend(title="Channel outlets", loc="lower left", fontsize=7)
+ax.set_title(f"Basin selection: {len(polys)} basins reach the sea on the DEM's southern side and are complete on the DEM", loc="left")
 savefig(fig, out, "fig1_basin_selection")
 
 # Map: ksn of the 1 km segments.
@@ -163,7 +164,8 @@ for ax, (col, okcol, label, _) in zip(axes, METHODS):
     km(polys.geometry[~ok]).plot(ax=ax, facecolor="#dddddd", edgecolor="white", linewidth=0.2)
     if ok.any():
         gpd.GeoDataFrame(polys.loc[ok, [col]], geometry=km(polys.geometry[ok])).plot(ax=ax, column=col, cmap=SEQ, norm=norm, edgecolor="white", linewidth=0.2)
-    ax.set_title(f"Basin concavity, {label} method ({int(ok.sum())} basins; grey = too small for this method)", loc="left")
+    km(trunks.geometry).plot(ax=ax, color="white", linewidth=0.4)       # trunk channels, to show where each basin reaches the sea
+    ax.set_title(f"Basin concavity, {label} method ({int(ok.sum())} basins; grey = too small for this method; white lines = trunk channels)", loc="left")
 fig.colorbar(plt.cm.ScalarMappable(norm, SEQ), ax=axes, shrink=0.4, extend="both", label="concavity index")
 savefig(fig, out, "fig3_map_concavity")
 

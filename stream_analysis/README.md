@@ -42,8 +42,9 @@ only affects later steps.
 ## Check these first
 
 1. **`out/figures/fig1_basin_selection.png`**: are the blue basins the ones you mean by "south coast", and does
-   the coastline look right? If not, adjust `outlet_lat_max` (and the optional longitude limits) or
-   `sea_level_m` in `config.toml` and rerun. The defaults were chosen without seeing the new DEM.
+   the coastline look right? A basin is selected when it reaches the body of sea that touches the southern edge
+   of the DEM and lies wholly inside the DEM. `outlet_lat_max` and the optional longitude limits in `config.toml`
+   can narrow that further.
 2. **`out/run_log.md`**: input DEM details, how many basins were selected and excluded, and how many basins
    were large enough for each concavity method.
 3. **`out/validation_tecdem.csv`** and `fig8_validation`: agreement with the hand-picked TecDEM streams.

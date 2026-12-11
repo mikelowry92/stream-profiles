@@ -39,13 +39,14 @@ outlets = pd.DataFrame(dict(basin=basin_grid[rows[o], cols[o]], x=x[o], y=y[o], 
                             area_km2=acc.z[rows[o], cols[o]] * cell**2 / 1e6))
 assert outlets.basin.is_unique
 near = np.ones((3, 3), bool)
-at_sea = ndimage.binary_dilation(mask == 2, near)[rows[o], cols[o]]
+at_sea = ndimage.binary_dilation(mask == 2, near)[rows[o], cols[o]]         # the sea that reaches the DEM's southern edge
+at_other_sea = ndimage.binary_dilation(mask == 4, near)[rows[o], cols[o]]
 dem_edge = ndimage.binary_dilation(mask == 0, near)
 dem_edge[[0, -1], :] = dem_edge[:, [0, -1]] = True
 cut = np.isin(outlets.basin, np.unique(basin_grid[dem_edge & (mask % 2 == 1)]))
 b = cfg["basins"]
-in_box = (lat <= b["outlet_lat_max"]) & (lon >= b.get("outlet_lon_min", -np.inf)) & (lon <= b.get("outlet_lon_max", np.inf))
-outlets["status"] = np.select([cut, at_sea & in_box, at_sea], ["cut_by_dem_edge", "selected", "sea_outside_limits"], "not_at_sea")
+in_box = (lat <= b.get("outlet_lat_max", np.inf)) & (lon >= b.get("outlet_lon_min", -np.inf)) & (lon <= b.get("outlet_lon_max", np.inf))
+outlets["status"] = np.select([cut, at_sea & in_box, at_sea, at_other_sea], ["cut_by_dem_edge", "selected", "sea_outside_limits", "other_sea"], "not_at_sea")
 outlets.to_csv(out / "outlets_all.csv", index=False)
 selected = outlets[outlets.status == "selected"]
 
@@ -109,6 +110,6 @@ log(out, "\n## Step 2 - streams and basins")
 log(out, f"- Flow routing on {dem.shape[1]} x {dem.shape[0]} cells; channels where drainage area >= {b['min_area_km2']} km2.")
 log(out, f"- {len(outlets)} channel outlets: " + ", ".join(f"{v} {k_}" for k_, v in outlets.status.value_counts().items()) + ".")
 log(out, f"- Selected basins: {len(selected)}, total {selected.area_km2.sum():,.0f} km2, largest {selected.area_km2.max():,.0f} km2. "
-         f"Outlet limits: latitude <= {b['outlet_lat_max']}, longitude {b.get('outlet_lon_min', 'unbounded')} to {b.get('outlet_lon_max', 'unbounded')}.")
+         f"Rule: the outlet touches the sea that reaches the southern edge of the DEM. Extra limits: latitude <= {b.get('outlet_lat_max', 'unbounded')}, longitude {b.get('outlet_lon_min', 'unbounded')} to {b.get('outlet_lon_max', 'unbounded')}.")
 log(out, f"- Channel nodes written: {n:,} ({(dist[src] - dist[tgt]).sum() / 1e3:,.0f} km of channel).")
 log(out, f"- Trunk knickpoints at tolerance {cfg['knickpoints']['tolerance_m']} m: {int(kp.sum())} in {nodes.basin[np.isin(s.stream, st.stream[kp])].nunique()} basins.")

@@ -1,7 +1,8 @@
 """Step 1. Put the combined DEM on a metric grid and separate land from sea.
 
 Writes dem_work.tif (land elevations, everything else NaN), mask.tif
-(0 outside the DEM, 1 land, 2 sea, 3 enclosed hole kept as land at sea level)
+(0 outside the DEM, 1 land, 2 sea that reaches the DEM's southern edge, 3 enclosed
+hole kept as land at sea level, 4 other sea)
 and provenance.json.
 """
 import datetime
@@ -13,11 +14,11 @@ import subprocess
 
 import numpy as np
 import rasterio
-from rasterio.features import geometry_mask
+from rasterio.features import geometry_mask, rasterize
 from rasterio.windows import Window, bounds as window_bounds
 from rasterio.warp import Resampling, calculate_default_transform, reproject, transform_geom
 from scipy import ndimage
-from shapely.geometry import box, mapping
+from shapely.geometry import LineString, box, mapping
 
 from methods import HERE, load_config, log
 
@@ -50,6 +51,8 @@ with rasterio.open(src_path) as src:
     # data edge, so a basin at that extreme point is flagged as cut; pass the true extent in config if that bites.
     extent = box(*data_bounds)
     extent = transform_geom(src.crs, c["work_crs"], mapping(extent.segmentize(extent.length / 4000)))
+    south_edge = LineString([(data_bounds[0], data_bounds[1]), (data_bounds[2], data_bounds[1])])
+    south_edge = transform_geom(src.crs, c["work_crs"], mapping(south_edge.segmentize(south_edge.length / 1000)))
 inside = geometry_mask([extent], (h, w), T, invert=True)
 
 land = inside & np.isfinite(z) & (z > c["sea_level_m"])
@@ -57,7 +60,16 @@ sea_values, sea_empty = (inside & (z <= c["sea_level_m"])).sum(), (inside & np.i
 labels, _ = ndimage.label(~land, np.ones((3, 3)))                 # 8-connected, like D8 flow
 edge_labels = np.unique(np.concatenate([labels[0], labels[-1], labels[:, 0], labels[:, -1]]))
 open_water = np.isin(labels, edge_labels[edge_labels > 0])       # not-land that connects to the edge of the grid
-mask = np.select([land, ~inside, open_water], [1, 0, 2], 3).astype("uint8")
+del labels
+# Sea bodies are told apart by whether they touch the southern edge of the data (within two cells of it).
+# shortcut: water that leaves the DEM through another edge without joining the southern sea inside the DEM
+# (e.g. a strait at the east edge) counts as "other sea"; add a hand-drawn polygon if such basins are wanted.
+seas, _ = ndimage.label(inside & ~land, np.ones((3, 3)))
+near_south = ndimage.binary_dilation(rasterize([south_edge], (h, w), transform=T, all_touched=True).astype(bool), np.ones((3, 3)), iterations=2)
+south_ids = np.unique(seas[near_south])
+south_sea = np.isin(seas, south_ids[south_ids > 0])
+del seas
+mask = np.select([land, ~inside, south_sea, open_water], [1, 0, 2, 4], 3).astype("uint8")
 # Enclosed holes (water bodies or voids cut off from the open sea) become flat land at sea level,
 # so that flow is routed across them instead of ending there.
 z[mask >= 2] = c["sea_level_m"]
@@ -85,7 +97,7 @@ log(out, f"- Input `{src_path.name}`: {src_info['width']} x {src_info['height']}
 log(out, f"- Cells with a value span {', '.join(f'{v:.5f}' for v in data_bounds)} (west, south, east, north); the file spans "
          f"{', '.join(f'{v:.5f}' for v in src_info['bounds'])}. Everything outside the first rectangle is treated as beyond the DEM.")
 log(out, f"- Reprojected to {c['work_crs']} at {c['cell_m']} m with '{c['resampling']}' resampling: {w} x {h} cells.")
-log(out, f"- Land {land.sum() * km2:,.0f} km2; sea {(mask == 2).sum() * km2:,.0f} km2; "
+log(out, f"- Land {land.sum() * km2:,.0f} km2; sea that reaches the southern edge of the data {(mask == 2).sum() * km2:,.0f} km2; other sea {(mask == 4).sum() * km2:,.0f} km2; "
          f"enclosed holes (nodata or <= {c['sea_level_m']} m, surrounded by land; kept as flat land at sea level) {(mask == 3).sum() * km2:,.1f} km2.")
 log(out, f"- Not-land inside the data rectangle: {sea_values * km2:,.0f} km2 are cells with a value <= {c['sea_level_m']} m, {sea_empty * km2:,.0f} km2 are empty (nodata) cells.")
 log(out, f"- Code version `{code}`.")
