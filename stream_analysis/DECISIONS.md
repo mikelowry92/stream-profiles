@@ -16,9 +16,9 @@ one against the original before citing it.
 | 1.3 | Resample with GDAL "average". | `dem.resampling` | When going from a fine DEM to a coarser grid, averaging uses every source cell. Nearest-neighbour would pick one in many and add noise. | "bilinear" if the DEM is already close to `cell_m`. |
 | 1.4 | Sea = cells at or below 0 m, or nodata, that connect (8-neighbour) to the edge of the grid. | `dem.sea_level_m` | An objective rule that needs no coastline file. | A coastline shapefile. |
 | 1.5 | Cells at or below 0 m (or nodata) that are surrounded by land are kept as flat land at sea level. | (follows 1.4) | On the SRTM test data, river mouths are flattened to 0 m and many are cut off from the open sea by one or two cells. Treating them as sea made 170 channel outlets end inland. As flat land, flow is routed across them to the real coast. | Treat as sea (rejected for the reason above). Their total area is reported in the run log. |
-| 1.6 | The DEM's rectangular extent is used to tell "sea" from "beyond the DEM". | none | Reprojecting leaves empty wedges along the edges. They must not be mistaken for sea, or basins cut off by the DEM edge would look coastal. | none |
+| 1.6 | The smallest rectangle (in the DEM's own coordinates) that holds every cell with a value is the DEM's extent. Empty cells outside it are "beyond the DEM"; empty cells inside it are sea. | none | The combined DEM is padded with empty cells on all sides (data stop at 6.75°S, the file at 6.71°S). Using the file's rectangle made that padding look like sea, so north-flowing rivers cut off at 6.75°S were selected as coastal basins. | Supply the true extent by hand. Needed only if the sea is stored as empty cells **and** a basin sits at the extreme tip of the land; the run log reports how the sea is stored. |
 
-**Assumptions.** (a) Inside the DEM's rectangle, nodata means sea or water, not missing land. (b) Elevations are
+**Assumptions.** (a) Inside the rectangle that holds the data, nodata means sea or water, not missing land. (b) Elevations are
 relative to a datum where 0 m is close to sea level. (c) The DEM has had no hydrological conditioning that needs undoing.
 Check (a) and (b) on `fig1_basin_selection`: if the coast looks wrong, they do not hold for this DEM.
 
