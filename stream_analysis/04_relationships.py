@@ -150,8 +150,9 @@ basemap(ax)
 km(polys.geometry).boundary.plot(ax=ax, color="#c2c2c2", linewidth=0.3)
 pos = lines[lines.ksn > 0].sort_values("ksn")
 norm = LogNorm(*np.percentile(pos.ksn, [2, 98]))
-gpd.GeoDataFrame(pos[["ksn"]], geometry=km(pos.geometry)).plot(ax=ax, column="ksn", cmap=SEQ, norm=norm, linewidth=0.5 + 0.25 * pos.strahler.to_numpy())
-fig.colorbar(plt.cm.ScalarMappable(norm, SEQ), ax=ax, shrink=0.6, extend="both", label=f"ksn (m$^{{{2 * cfg['ksn']['theta_ref']:.1f}}}$), log scale")
+ksn_cmap = plt.get_cmap(R.get("ksn_colormap", "turbo"))        # multi-colour by request; any matplotlib colormap name works
+gpd.GeoDataFrame(pos[["ksn"]], geometry=km(pos.geometry)).plot(ax=ax, column="ksn", cmap=ksn_cmap, norm=norm, linewidth=0.5 + 0.25 * pos.strahler.to_numpy())
+fig.colorbar(plt.cm.ScalarMappable(norm, ksn_cmap), ax=ax, shrink=0.6, extend="both", label=f"ksn (m$^{{{2 * cfg['ksn']['theta_ref']:.1f}}}$), log scale")
 ax.set_title(f"Normalised steepness of {len(lines):,} channel segments of {cfg['ksn']['segment_m']} m (reference concavity {cfg['ksn']['theta_ref']})", loc="left")
 savefig(fig, out, "fig2_map_ksn")
 

@@ -76,6 +76,9 @@ Key columns:
 - `theta_chi_median`, `theta_chi_q25`, `theta_chi_q75`, `theta_chi_ok`: chi-disorder concavity (median and quartiles over tributary combinations), and whether the basin met the minimum-tributaries rule. `theta_chi` is the value using all tributaries at once.
 - `easting_km`: for segments, the segment midpoint; for basins, the basin centroid (UTM 48S).
 
+The ksn map (`fig2_map_ksn`) uses matplotlib's multi-colour "turbo" scale (blue = low, red = high). To change it, add a
+line such as `ksn_colormap = "viridis"` under `[relationships]` in `config.toml` ("viridis" is the colour-blind-safe choice).
+
 Every figure carries the DEM checksum, code version and run date in its bottom-right corner.
 
 ## Describing the method in the paper
