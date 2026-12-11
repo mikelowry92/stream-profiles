@@ -1,0 +1,47 @@
+# Every number the pipeline uses is in this file. Nothing is hard-coded in the scripts.
+# Change a value, rerun `python run_all.py`, and the outputs change accordingly.
+# Each setting is explained, with its source, in DECISIONS.md.
+
+[input]
+dem = "../combined_dem.tif"        # the combined DEM (path relative to this folder, or absolute)
+
+[output]
+dir = "out"                        # everything the pipeline writes goes here
+
+[dem]
+work_crs = "EPSG:32748"            # WGS 84 / UTM zone 48S: metres, so slopes and areas are in SI units
+cell_m = 30                        # working cell size in metres
+resampling = "average"             # GDAL resampling used to get to cell_m ("bilinear" if the DEM is already ~cell_m)
+sea_level_m = 0.0                  # cells at or below this elevation, or nodata, are treated as sea
+
+[basins]
+min_area_km2 = 1.0                 # channels start at this drainage area; smaller basins have no channel and drop out
+outlet_lat_max = -6.6              # a basin is "south coast" only if it reaches the sea south of this latitude
+# outlet_lon_min = 105.0           # optional west/east limits on where the basin reaches the sea
+# outlet_lon_max = 109.5
+
+[ksn]
+theta_ref = 0.45                   # reference concavity for normalised steepness
+a0_m2 = 1.0                        # reference drainage area in chi; with 1 m2 the chi-plot slope is ksn in m^0.9
+segment_m = 1000                   # length of the channel pieces that each get a ksn value
+
+[concavity]
+sa_bin_width_log10 = 0.1           # slope-area method: width of drainage-area bins in log10(m2)
+sa_min_bins = 10                   # slope-area method: fewer usable bins than this (one decade of area) and the basin is flagged
+theta_grid = [0.05, 1.0, 0.025]    # chi method: concavities tested (first, last, step)
+chi_min_tributaries = 3            # chi method: fewer tributaries than this and the basin is flagged
+chi_max_combinations = 100         # chi method: cap on trunk + 3 tributary combinations per basin
+random_seed = 20261211             # seeds the random choice of combinations when the cap applies
+
+[knickpoints]
+tolerance_m = 30.0                 # smallest profile convexity counted as a knickpoint
+
+[relationships]
+easting_bin_km = 10                # width of easting bins
+azimuth_sectors = 8                # flow directions are grouped into this many compass sectors
+atlas_n_basins = 40                # the profile atlas shows this many of the largest basins
+
+[validation]
+tecdem_stream_mat = "../DEM Analysis/S08E106_stream.mat"
+tecdem_info_mat = "../DEM Analysis/S08E106_INFO.mat"
+snap_m = 100                       # an old trace point matches a new channel node within this distance

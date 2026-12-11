@@ -1,0 +1,17 @@
+import numpy as np, pandas as pd, matplotlib; matplotlib.use('Agg'); import matplotlib.pyplot as plt
+T = pd.read_csv('ksn/out3/terrace_vs_ksn.csv'); S = pd.read_csv('ksn/out3/segments_units.csv')
+B, O, K, G = '#257de0', '#f47230', '#191919', '#666666'
+plt.rcParams.update({'font.size': 10, 'axes.spines.top': False, 'axes.spines.right': False, 'axes.edgecolor': G, 'xtick.color': G, 'ytick.color': G})
+fig, (a, b) = plt.subplots(1, 2, figsize=(12, 4.6))
+a.scatter(T.ksn_basin, T.rate, s=55, color=B, zorder=3)
+for _, r in T.iterrows(): a.annotate(f"S{int(r.stream)}", (r.ksn_basin, r.rate), xytext=(-26, -4) if r.stream == 29 else (6, 4), textcoords='offset points', color=K, fontsize=9)
+r20 = T[T.stream == 20].iloc[0]; a.scatter([r20.ksn_basin], [0.5], s=55, facecolor='none', edgecolor=B, zorder=3); a.plot([r20.ksn_basin]*2, [0.5, 1.4], color=B, lw=0.8, ls=':')
+a.annotate('S20 profile-sheet value', (r20.ksn_basin, 0.5), xytext=(6, -12), textcoords='offset points', color=G, fontsize=8)
+a.set_xlabel('Basin median steepness, ksn (m$^{0.9}$)', color=K); a.set_ylabel('Terrace uplift rate (mm/yr)', color=K)
+a.set_title('Steeper basins sit above faster-rising terraces\n(10 streams, Spearman ρ = 0.74–0.78)', loc='left', fontsize=11, color=K); a.set_xlim(0, 120); a.set_ylim(0, 3)
+t = S.groupby('lonbin').agg(k=('ksn', 'median'), f=('res_u', lambda s: np.exp(s.median()))); allmed = S.ksn.median()
+b.plot(t.index, t.k/allmed, '-o', color=B, lw=2, label='Raw'); b.plot(t.index, t.f, '-o', color=O, lw=2, label='Same rock unit compared')
+b.axhline(1, color=G, lw=0.6); b.text(t.index[4], t.k.iloc[4]/allmed+0.08, 'Raw', color=B, ha='center', fontweight='bold'); b.text(108.05, 1.85, 'Rock unit\nheld fixed', color=O, ha='left', va='top', fontweight='bold')
+b.set_xlabel('Longitude (°E)', color=K); b.set_ylabel('Steepness relative to coast-wide median', color=K); b.set_ylim(0, 3)
+b.set_title('The 107.2–107.8°E steep zone shrinks but\nsurvives when rock unit is held fixed', loc='left', fontsize=11, color=K)
+fig.tight_layout(); fig.savefig('ksn/out3/fig_tests_terraces_lithology.png', dpi=160)

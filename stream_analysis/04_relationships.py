@@ -1,0 +1,273 @@
+"""Step 4. Relationships and figures.
+
+ksn against easting and flow direction; concavity against basin properties.
+Writes stats.csv, ksn_by_easting.csv, ksn_by_azimuth.csv, concavity_ols.csv and figures/.
+Every number quoted from this step is in one of those tables; this script draws no conclusions.
+"""
+import geopandas as gpd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+import numpy as np
+import pandas as pd
+import rasterio
+from matplotlib.backends.backend_pdf import PdfPages
+from matplotlib.colors import LinearSegmentedColormap, LogNorm, Normalize
+from scipy import stats as st
+
+from methods import load_config, log, savefig, stamp
+
+cfg, out = load_config()
+R = cfg["relationships"]
+seg = pd.read_csv(out / "segments.csv")
+bas = pd.read_csv(out / "basins.csv")
+INK, MUTED, GRID, BLUE, ORANGE = "#191919", "#666666", "#e7e7e7", "#257de0", "#f47230"
+SEQ = LinearSegmentedColormap.from_list("blue", ["#b6d5f8", "#6aabf1", "#257de0", "#1757ac", "#0e3d7e"])
+plt.rcParams.update({"font.size": 8, "axes.edgecolor": "#c2c2c2", "axes.labelcolor": INK, "text.color": INK, "xtick.color": MUTED, "ytick.color": MUTED,
+                     "axes.spines.top": False, "axes.spines.right": False, "axes.grid": True, "grid.color": GRID, "grid.linewidth": 0.5,
+                     "axes.axisbelow": True, "figure.constrained_layout.use": True, "legend.frameon": False})
+rows = []
+
+
+def record(analysis, level, statistic, value, p, n, note=""):
+    rows.append(dict(analysis=analysis, level=level, statistic=statistic, value=value, p=p, n=n, note=note))
+
+
+def quartiles(g):
+    return pd.DataFrame(dict(n=g.size(), q25=g.quantile(0.25), median=g.median(), q75=g.quantile(0.75)))
+
+
+# ---------------- ksn against easting ----------------
+w = R["easting_bin_km"]
+seg["easting_bin"] = np.floor(seg.easting_km / w) * w
+by_e = quartiles(seg.groupby("easting_bin").ksn).add_prefix("ksn_").rename(columns=dict(ksn_n="n_segments"))
+by_e.insert(1, "n_basins", seg.groupby("easting_bin").basin.nunique())
+by_e.reset_index().to_csv(out / "ksn_by_easting.csv", index=False)
+NOT_INDEP = "segments within a basin are not independent, so this p is too small; see the basin-level row"
+r = st.spearmanr(seg.easting_km, seg.ksn)
+record("ksn vs easting", "segment", "Spearman rho", r.statistic, r.pvalue, len(seg), NOT_INDEP)
+r = st.spearmanr(bas.easting_km, bas.ksn)
+record("ksn vs easting", "basin", "Spearman rho", r.statistic, r.pvalue, len(bas), "basin chi-plot ksn against basin-centroid easting")
+
+# ---------------- ksn against flow direction ----------------
+k = R["azimuth_sectors"]
+centres = np.arange(k) * 360 / k
+names = ["N", "NE", "E", "SE", "S", "SW", "W", "NW"] if k == 8 else [f"{c:.0f}" for c in centres]
+sector = lambda az: (np.round(az / (360 / k)) % k).astype(int)
+seg["sector"] = sector(seg.azimuth)
+seg["ksn_rel"] = seg.ksn / seg.groupby("easting_bin").ksn.transform("median")     # ksn relative to its easting bin
+bas["sector"] = sector(bas.azimuth_mean)
+by_a = pd.concat([quartiles(seg.groupby("sector").ksn).add_prefix("ksn_"), quartiles(seg.groupby("sector").ksn_rel).add_prefix("ksn_rel_").drop(columns="ksn_rel_n")], axis=1)
+by_a = by_a.rename(columns=dict(ksn_n="n_segments")).reindex(range(k))
+by_a.insert(0, "direction", names)
+by_a.insert(1, "centre_deg", centres)
+by_a.insert(3, "n_basins", seg.groupby("sector").basin.nunique())
+by_a.reset_index().to_csv(out / "ksn_by_azimuth.csv", index=False)
+for col, label in (("ksn", "ksn vs flow direction"), ("ksn_rel", f"ksn relative to {w} km easting-bin median vs flow direction")):
+    ok = seg[np.isfinite(seg[col])]
+    r = st.kruskal(*[g[col].to_numpy() for _, g in ok.groupby("sector")])
+    record(label, "segment", f"Kruskal-Wallis H across {k} sectors", r.statistic, r.pvalue, len(ok), NOT_INDEP)
+groups = [g.ksn.to_numpy() for _, g in bas.groupby("sector") if len(g) >= 5]
+if len(groups) >= 2:
+    r = st.kruskal(*groups)
+    record("ksn vs flow direction", "basin", f"Kruskal-Wallis H across the {len(groups)} sectors with >= 5 basins", r.statistic, r.pvalue, sum(map(len, groups)),
+           "basin chi-plot ksn by sector of basin mean flow direction")
+
+# ---------------- concavity against basin properties ----------------
+METHODS = (("theta_sa", "theta_sa_ok", "slope-area", BLUE), ("theta_chi_median", "theta_chi_ok", "chi disorder", ORANGE))
+both = bas[bas.theta_sa_ok & bas.theta_chi_ok]
+if len(both) > 2:
+    r = st.spearmanr(both.theta_sa, both.theta_chi_median)
+    record("concavity: slope-area vs chi disorder", "basin", "Spearman rho", r.statistic, r.pvalue, len(both))
+    record("concavity: slope-area minus chi disorder", "basin", "median difference", (both.theta_sa - both.theta_chi_median).median(), np.nan, len(both))
+ols = []
+for col, okcol, label, _ in METHODS:
+    b = bas[bas[okcol] & bas[col].notna() & (bas.ksn > 0)]
+    if len(b) < 12:
+        continue
+    record(f"concavity ({label})", "basin", "median", b[col].median(), np.nan, len(b), f"IQR {b[col].quantile(.25):.3f}-{b[col].quantile(.75):.3f}")
+    for f in ("area_km2", "relief_m", "easting_km", "ksn"):
+        r = st.spearmanr(b[f], b[col])
+        record(f"concavity ({label}) vs {f}", "basin", "Spearman rho", r.statistic, r.pvalue, len(b))
+    az = np.radians(b.azimuth_mean)
+    X = np.column_stack([np.ones(len(b)), np.cos(az), np.sin(az)])
+    r2 = 1 - ((b[col] - X @ np.linalg.lstsq(X, b[col], rcond=None)[0]) ** 2).sum() / ((b[col] - b[col].mean()) ** 2).sum()
+    record(f"concavity ({label}) vs azimuth_mean", "basin", "circular-linear R2", r2, st.chi2.sf(len(b) * r2, 2), len(b), "regression on cos and sin of azimuth; p from n*R2 ~ chi2(2)")
+    yes, no = b[col][b.has_knickpoint], b[col][~b.has_knickpoint]
+    if len(yes) > 2 and len(no) > 2:
+        r = st.mannwhitneyu(yes, no)
+        record(f"concavity ({label}) vs has_knickpoint", "basin", "Mann-Whitney U", r.statistic, r.pvalue, len(b), f"median with {yes.median():.3f} (n={len(yes)}), without {no.median():.3f} (n={len(no)})")
+    # All factors together: ordinary least squares on standardised predictors.
+    P = pd.DataFrame(dict(log10_area=np.log10(b.area_km2), relief=b.relief_m, easting=b.easting_km, cos_azimuth=np.cos(az), sin_azimuth=np.sin(az),
+                          log10_ksn=np.log10(b.ksn), has_knickpoint=b.has_knickpoint.astype(float)))
+    P = P.loc[:, P.std() > 0]
+    X = np.column_stack([np.ones(len(P)), (P - P.mean()) / P.std()])
+    beta, *_ = np.linalg.lstsq(X, b[col].to_numpy(), rcond=None)
+    resid = b[col].to_numpy() - X @ beta
+    dof = len(P) - X.shape[1]
+    se = np.sqrt(np.diag(np.linalg.inv(X.T @ X)) * (resid @ resid) / dof)
+    r2 = 1 - resid @ resid / ((b[col] - b[col].mean()) ** 2).sum()
+    for name, bb, s_ in zip(["intercept", *P.columns], beta, se):
+        ols.append(dict(method=label, predictor=name, coefficient_per_sd=bb, std_error=s_, t=bb / s_, p=2 * st.t.sf(abs(bb / s_), dof), n=len(P), r2_model=r2))
+pd.DataFrame(ols).to_csv(out / "concavity_ols.csv", index=False)
+stats = pd.DataFrame(rows)
+stats.to_csv(out / "stats.csv", index=False)
+
+# ======================= figures =======================
+with rasterio.open(out / "mask.tif") as r_:
+    f = max(1, r_.width // 2500)
+    land = r_.read(1, out_shape=(r_.height // f, r_.width // f)) % 2 == 1
+    ext = np.array([r_.bounds.left, r_.bounds.right, r_.bounds.bottom, r_.bounds.top]) / 1e3
+polys = gpd.read_file(out / "streams.gpkg", layer="basins")
+lines = gpd.read_file(out / "streams.gpkg", layer="segments_1km")
+km = lambda g: g.scale(1e-3, 1e-3, origin=(0, 0))
+aspect = (ext[3] - ext[2]) / (ext[1] - ext[0])
+
+
+def basemap(ax):
+    ax.imshow(np.where(land, 0.93, 1.0), cmap="gray", vmin=0, vmax=1, extent=ext, interpolation="nearest")
+    ax.set(xlabel="Easting (km, UTM 48S)", ylabel="Northing (km)", aspect="equal")
+    ax.grid(False)
+
+
+# Map: which basins were selected (the check on the "south coast" rule).
+outl = pd.read_csv(out / "outlets_all.csv")
+fig, ax = plt.subplots(figsize=(11, 11 * aspect + 1.2))
+basemap(ax)
+km(polys.geometry).plot(ax=ax, facecolor="#cce3fd", edgecolor="#1757ac", linewidth=0.3)
+for (status, colour, marker) in (("selected", "#1757ac", "o"), ("cut_by_dem_edge", ORANGE, "s"), ("sea_outside_limits", "#6a4ce2", "^"), ("not_at_sea", "#ec4647", "x")):
+    o = outl[outl.status == status]
+    if len(o):
+        ax.scatter(o.x / 1e3, o.y / 1e3, s=10, c=colour, marker=marker, linewidths=0.6, label=f"{status.replace('_', ' ').replace('dem', 'DEM')} ({len(o)})", zorder=3)
+ax.legend(title="Channel outlets", loc="upper left", fontsize=7)
+ax.set_title(f"Basin selection: {len(polys)} basins reach the sea south of latitude {cfg['basins']['outlet_lat_max']} and are complete on the DEM", loc="left")
+savefig(fig, out, "fig1_basin_selection")
+
+# Map: ksn of the 1 km segments.
+fig, ax = plt.subplots(figsize=(11, 11 * aspect + 1.2))
+basemap(ax)
+km(polys.geometry).boundary.plot(ax=ax, color="#c2c2c2", linewidth=0.3)
+pos = lines[lines.ksn > 0].sort_values("ksn")
+norm = LogNorm(*np.percentile(pos.ksn, [2, 98]))
+gpd.GeoDataFrame(pos[["ksn"]], geometry=km(pos.geometry)).plot(ax=ax, column="ksn", cmap=SEQ, norm=norm, linewidth=0.5 + 0.25 * pos.strahler.to_numpy())
+fig.colorbar(plt.cm.ScalarMappable(norm, SEQ), ax=ax, shrink=0.6, extend="both", label=f"ksn (m$^{{{2 * cfg['ksn']['theta_ref']:.1f}}}$), log scale")
+ax.set_title(f"Normalised steepness of {len(lines):,} channel segments of {cfg['ksn']['segment_m']} m (reference concavity {cfg['ksn']['theta_ref']})", loc="left")
+savefig(fig, out, "fig2_map_ksn")
+
+# Map: concavity per basin, both methods.
+fig, axes = plt.subplots(2, 1, figsize=(11, 2 * (11 * aspect + 0.9)))
+norm = Normalize(0, 1)
+for ax, (col, okcol, label, _) in zip(axes, METHODS):
+    basemap(ax)
+    ok = polys[okcol].astype(bool) & polys[col].notna()
+    km(polys.geometry[~ok]).plot(ax=ax, facecolor="#dddddd", edgecolor="white", linewidth=0.2)
+    if ok.any():
+        gpd.GeoDataFrame(polys.loc[ok, [col]], geometry=km(polys.geometry[ok])).plot(ax=ax, column=col, cmap=SEQ, norm=norm, edgecolor="white", linewidth=0.2)
+    ax.set_title(f"Basin concavity, {label} method ({int(ok.sum())} basins; grey = too small for this method)", loc="left")
+fig.colorbar(plt.cm.ScalarMappable(norm, SEQ), ax=axes, shrink=0.4, extend="both", label="concavity index")
+savefig(fig, out, "fig3_map_concavity")
+
+# ksn against easting.
+fig, ax = plt.subplots(figsize=(9, 4.2))
+pos = seg[seg.ksn > 0]
+floor = 0.1                                                    # bottom of the log axis; lower values (and zeros) are off the plot
+ax.scatter(pos.easting_km, pos.ksn, s=2, c="#c2c2c2", linewidths=0, alpha=0.5, rasterized=True,
+           label=f"{cfg['ksn']['segment_m']} m segments (n={len(seg):,}; {(seg.ksn < floor).sum()} below {floor} not shown)")
+mid = by_e.index + w / 2
+ax.fill_between(mid, by_e.ksn_q25.clip(floor), by_e.ksn_q75.clip(floor), color=BLUE, alpha=0.25, linewidth=0, label=f"interquartile range per {w} km bin")
+ax.plot(mid, by_e.ksn_median.clip(floor), color=BLUE, linewidth=2, marker="o", markersize=3, label=f"median per {w} km bin")
+ax.set(yscale="log", ylim=(floor, None), xlabel="Easting (km, UTM 48S)", ylabel=f"ksn (m$^{{{2 * cfg['ksn']['theta_ref']:.1f}}}$)")
+ax.set_title("Normalised steepness against easting", loc="left")
+ax.legend(loc="upper left", fontsize=7, ncols=3)
+savefig(fig, out, "fig4_ksn_vs_easting")
+
+# ksn against flow direction.
+fig, axes = plt.subplots(1, 2, figsize=(9, 3.8))
+for ax, pre, title, ylab in ((axes[0], "ksn_", "ksn by flow direction", f"ksn (m$^{{{2 * cfg['ksn']['theta_ref']:.1f}}}$)"),
+                             (axes[1], "ksn_rel_", f"Same, after dividing each segment by the\nmedian ksn of its {w} km easting bin", "ksn / easting-bin median")):
+    ax.vlines(range(k), by_a[pre + "q25"], by_a[pre + "q75"], color=BLUE, linewidth=2, alpha=0.4)
+    ax.plot(range(k), by_a[pre + "median"], "o", color=BLUE, markersize=6)
+    for i, n_ in enumerate(by_a.n_segments.fillna(0).astype(int)):
+        ax.annotate(f"n={n_}", (i, 0), xycoords=("data", "axes fraction"), xytext=(0, 3), textcoords="offset points", ha="center", fontsize=6, color=MUTED)
+    ax.set_xticks(range(k), names)
+    ax.set(xlabel="Direction the segment flows towards", ylabel=ylab, ylim=(0, None))
+    ax.set_title(title, loc="left")
+    ax.grid(axis="x", visible=False)
+axes[1].axhline(1, color="#c2c2c2", linewidth=1)
+fig.suptitle("Dots are medians, bars are interquartile ranges", x=0.01, ha="left", fontsize=7, color=MUTED)
+savefig(fig, out, "fig5_ksn_vs_flow_direction")
+
+# Concavity: the two methods.
+fig, axes = plt.subplots(1, 2, figsize=(9, 3.8))
+bins = np.arange(-0.2, 1.5001, 0.05)
+for col, okcol, label, colour in METHODS:
+    v = bas[col][bas[okcol]].dropna()
+    axes[0].hist(v.clip(bins[0], bins[-1]), bins=bins, histtype="stepfilled", color=colour, alpha=0.45, edgecolor=colour, linewidth=1.2,
+                 label=f"{label}: median {v.median():.2f} (n={len(v)})" if len(v) else label)
+axes[0].axvline(cfg["ksn"]["theta_ref"], color=INK, linewidth=1, linestyle="--")
+axes[0].annotate(f"reference {cfg['ksn']['theta_ref']}", (cfg["ksn"]["theta_ref"], 1), xycoords=("data", "axes fraction"), xytext=(-3, -8), textcoords="offset points", fontsize=7, ha="right")
+axes[0].set(xlabel="concavity index (values beyond the axis are counted in the end bins)", ylabel="number of basins")
+axes[0].set_title("Basin concavity by method", loc="left")
+axes[0].legend(fontsize=7, loc="upper right")
+axes[1].errorbar(both.theta_sa, both.theta_chi_median, yerr=[both.theta_chi_median - both.theta_chi_q25, both.theta_chi_q75 - both.theta_chi_median],
+                 fmt="o", color=BLUE, markersize=3, elinewidth=0.6, ecolor="#84b9f3")
+axes[1].plot([0, 1.2], [0, 1.2], color="#c2c2c2", linewidth=1)
+axes[1].set(xlabel="slope-area concavity", ylabel="chi-disorder concavity (median, IQR)", xlim=(-0.2, 1.5), ylim=(0, 1.05))
+axes[1].set_title(f"Same basins, both methods (n={len(both)}); line is 1:1", loc="left")
+savefig(fig, out, "fig6_concavity_methods")
+
+# Concavity against each factor.
+FACTORS = (("area_km2", "Drainage area (km$^2$)", True), ("relief_m", "Basin relief (m)", False), ("easting_km", "Easting (km)", False),
+           ("azimuth_mean", "Mean flow direction (deg)", False), ("ksn", "Basin ksn", True), ("has_knickpoint", "Trunk knickpoint", False))
+fig, axes = plt.subplots(2, 6, figsize=(13, 5), sharey="row")
+for row, (col, okcol, label, colour) in zip(axes, METHODS):
+    b = bas[bas[okcol] & bas[col].notna()]
+    for ax, (fac, flabel, logx) in zip(row, FACTORS):
+        if fac == "has_knickpoint":
+            jitter = np.random.default_rng(0).uniform(-0.15, 0.15, len(b))        # display only
+            ax.scatter(b[fac].astype(int) + jitter, b[col], s=6, c=colour, alpha=0.6, linewidths=0)
+            ax.set_xticks([0, 1], ["no", "yes"])
+            ax.set_xlim(-0.5, 1.5)
+        else:
+            ax.scatter(b[fac], b[col], s=6, c=colour, alpha=0.6, linewidths=0)
+            if logx:
+                ax.set_xscale("log")
+        hit = stats[stats.analysis == f"concavity ({label}) vs {fac}"]
+        if len(hit):
+            h = hit.iloc[0]
+            ax.set_title(f"{h.statistic.replace('Spearman ', '').replace('circular-linear ', '').replace('Mann-Whitney ', '')} = {h.value:.3g}, p = {h.p:.2g}", fontsize=7, loc="left")
+        ax.set_xlabel(flabel)
+    row[0].set_ylabel(f"concavity ({label})\nn = {len(b)}")
+    row[0].set_ylim(-0.2, 1.5)
+savefig(fig, out, "fig7_concavity_factors")
+
+# Profile atlas: the largest basins, long profile and chi plot.
+nodes = pd.read_csv(out / "channel_nodes.csv")
+kp = pd.read_csv(out / "knickpoints.csv")
+top = bas.sort_values("area_km2", ascending=False).head(R["atlas_n_basins"])
+with PdfPages(out / "figures" / "profile_atlas.pdf") as pdf:
+    for start in range(0, len(top), 3):
+        fig, axes = plt.subplots(3, 2, figsize=(8.3, 11))
+        for (ax1, ax2), (_, b) in zip(axes, top.iloc[start:start + 3].iterrows()):
+            n = nodes[nodes.basin == b.basin]
+            t, tr = n[n.trunk == 0], n[n.trunk == 1].sort_values("dist_m")
+            for ax, xcol, scale in ((ax1, "dist_m", 1e-3), (ax2, "chi", 1)):
+                ax.scatter(t[xcol] * scale, t.z, s=0.3, c="#c2c2c2", linewidths=0, rasterized=True, label="tributaries")
+                ax.plot(tr[xcol] * scale, tr.z, color="#1757ac", linewidth=1.2, label="trunk")
+                kk = n[n.node.isin(kp.node)]
+                ax.plot(kk[xcol] * scale, kk.z, "v", color=ORANGE, markersize=5, linestyle="none", label="knickpoint")
+            ax1.set(xlabel="Distance from outlet (km)", ylabel="Elevation (m)")
+            ax1.set_title(f"Basin {int(b.basin)}: {b.area_km2:,.0f} km$^2$, outlet {b.outlet_lon:.3f}E {b.outlet_lat:.3f}", loc="left", fontsize=8)
+            ax2.set(xlabel=f"chi (m$^{{{2 * cfg['ksn']['theta_ref']:.1f}}}$), concavity {cfg['ksn']['theta_ref']}")
+            ax2.set_title(f"ksn {b.ksn:.0f}; concavity {b.theta_sa:.2f} (slope-area), {b.theta_chi_median:.2f} (chi)", loc="left", fontsize=8)
+        axes[0, 0].legend(fontsize=6, loc="upper left")
+        for ax in axes.ravel()[2 * len(top.iloc[start:start + 3]):]:
+            ax.set_axis_off()
+        fig.get_layout_engine().set(rect=(0, 0.02, 1, 0.98))
+        fig.text(0.995, 0.003, stamp(out), ha="right", va="bottom", fontsize=5, color=MUTED)
+        pdf.savefig(fig, dpi=200)
+        plt.close(fig)
+
+log(out, "\n## Step 4 - relationships and figures")
+log(out, f"- {len(stats)} test results in stats.csv; binned tables in ksn_by_easting.csv and ksn_by_azimuth.csv; regression in concavity_ols.csv.")
+log(out, f"- Figures 1-7 as PNG and PDF, and profile_atlas.pdf for the {len(top)} largest basins, in figures/.")

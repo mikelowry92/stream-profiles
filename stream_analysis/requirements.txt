@@ -1,0 +1,11 @@
+# Exact versions the pipeline was written and tested with (Python 3.13).
+topotoolbox==0.0.12
+numpy==2.5.3
+scipy==1.18.1
+pandas==3.0.5
+rasterio==1.5.2
+pyproj==3.8.0
+geopandas==1.2.1
+shapely==2.2.0
+pyogrio==0.13.0
+matplotlib==3.11.2

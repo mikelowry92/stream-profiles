@@ -1,0 +1,101 @@
+# Decisions and assumptions
+
+Every choice the pipeline makes, step by step: what was chosen, why, what the alternative is, and
+which line of `config.toml` controls it. Nothing here is a result. The numbers a given run produced
+are in `out/run_log.md`; this file is the reasoning that does not change from run to run.
+
+References are listed at the bottom. They were written from memory of the literature, so check each
+one against the original before citing it.
+
+## Step 1. DEM preparation (`01_prepare_dem.py`)
+
+| # | Decision | Setting | Why | Alternative |
+|---|---|---|---|---|
+| 1.1 | Work on a metric grid, WGS 84 / UTM zone 48S. | `dem.work_crs` | Slope, distance and drainage area need metres. Zone 48S covers 102-108°E and matches the eastings already used in this project (for example "775-825 km"). | UTM 49S for the part east of 108°E. Staying in zone 48S out to 109°E stretches lengths by about 0.2% there, far below other uncertainties. |
+| 1.2 | Working cell size 30 m. | `dem.cell_m` | Flow routing needs roughly 70 bytes of memory per cell (measured: 2.7 GB for 41.5 million cells). A 2.3 GB DEM at its native cell size would need tens of GB. 30 m is also the cell size of the SRTM data the earlier work used, which keeps old and new comparable. | Any value. A smaller cell keeps more detail and needs more memory. Results do change with cell size (see "Sensitivity" below), so report the value used. |
+| 1.3 | Resample with GDAL "average". | `dem.resampling` | When going from a fine DEM to a coarser grid, averaging uses every source cell. Nearest-neighbour would pick one in many and add noise. | "bilinear" if the DEM is already close to `cell_m`. |
+| 1.4 | Sea = cells at or below 0 m, or nodata, that connect (8-neighbour) to the edge of the grid. | `dem.sea_level_m` | An objective rule that needs no coastline file. | A coastline shapefile. |
+| 1.5 | Cells at or below 0 m (or nodata) that are surrounded by land are kept as flat land at sea level. | (follows 1.4) | On the SRTM test data, river mouths are flattened to 0 m and many are cut off from the open sea by one or two cells. Treating them as sea made 170 channel outlets end inland. As flat land, flow is routed across them to the real coast. | Treat as sea (rejected for the reason above). Their total area is reported in the run log. |
+| 1.6 | The DEM's rectangular extent is used to tell "sea" from "beyond the DEM". | none | Reprojecting leaves empty wedges along the edges. They must not be mistaken for sea, or basins cut off by the DEM edge would look coastal. | none |
+
+**Assumptions.** (a) Inside the DEM's rectangle, nodata means sea or water, not missing land. (b) Elevations are
+relative to a datum where 0 m is close to sea level. (c) The DEM has had no hydrological conditioning that needs undoing.
+Check (a) and (b) on `fig1_basin_selection`: if the coast looks wrong, they do not hold for this DEM.
+
+## Step 2. Flow routing, channels, basins (`02_streams.py`)
+
+| # | Decision | Setting | Why | Alternative |
+|---|---|---|---|---|
+| 2.1 | TopoToolbox (Python, version in `requirements.txt`) for flow routing, drainage area, the stream network, chi, minima imposition and knickpoints. | none | An established, published, open-source toolbox (Schwanghart & Scherler, 2014). No routing code was written for this project. | LSDTopoTools, TecDEM, ArcGIS Hydrology. |
+| 2.2 | D8 flow directions (each cell drains to its steepest neighbour); sinks resolved with TopoToolbox defaults (fill, then carve through flats). | none | The standard for channel-profile work; chi and slope-area methods assume one flow path per cell. | D-infinity or multiple-flow routing (not suitable for single-thread profiles). |
+| 2.3 | Channels begin where drainage area reaches 1 km². The same number is the minimum basin size. | `basins.min_area_km2` | Your instruction. Also within the 0.1-5 km² range where slope-area data usually change from hillslope/debris-flow to fluvial scaling (Montgomery & Foufoula-Georgiou, 1993; Wobus et al., 2006). | A threshold picked per basin from its slope-area plot. Objective only if a rule is written down; not done here. |
+| 2.4 | A basin is "south coast" if its outlet touches the sea (rule 1.4) south of latitude 6.6°S, with optional west and east limits. | `basins.outlet_lat_max`, `outlet_lon_min`, `outlet_lon_max` | The north coast lies north of about 6.4°S and the south coast south of about 6.8°S. A latitude line between them is simple and can be stated in one sentence. If the DEM reaches west of about 106°E, part of the Sunda Strait coast also lies south of the line; use `outlet_lon_min` to exclude it. | Draw a polygon by hand. **This default was set without seeing the new DEM. Check `fig1_basin_selection` and adjust.** |
+| 2.5 | Basins that touch the edge of the DEM are excluded. | none | Their drainage area is incomplete, so chi and ksn would be wrong. They are listed in `outlets_all.csv` as `cut_by_dem_edge`. | Keep them and flag them. |
+| 2.6 | Elevations along channels are forced never to rise downstream ("minima imposition"). | none | DEM noise creates small uphill steps that give negative slopes. Standard practice (Wobus et al., 2006; Schwanghart & Scherler, 2014). Both elevations are kept: `z_dem` (raw) and `z` (imposed). | Smoothing, or constrained regularised smoothing (Schwanghart & Scherler, 2017). |
+| 2.7 | At a confluence, the channel "path" continues up the branch with the larger drainage area. The path that reaches the outlet is the trunk. | none | Gives every basin one trunk and a set of tributaries without any manual picking. | Longest branch instead of largest area. |
+| 2.8 | Knickpoints: TopoToolbox `knickpointfinder` on each trunk, tolerance 30 m. | `knickpoints.tolerance_m` | The algorithm flags convexities larger than the tolerance (Schwanghart & Scherler, 2017). 30 m is a round number above the vertical noise of SRTM-class data. **This value is a judgement call for the group**: a smaller tolerance finds more knickpoints. | Set the tolerance from the DEM's stated vertical accuracy once Logan confirms the DEM source. |
+
+## Step 3. Steepness, concavity, flow direction (`03_metrics.py`)
+
+| # | Decision | Setting | Why | Alternative |
+|---|---|---|---|---|
+| 3.1 | Reference concavity 0.45. | `ksn.theta_ref` | The most widely used value, so ksn can be compared with published numbers (Wobus et al., 2006; Kirby & Whipple, 2012). It is also what the TecDEM project used. | The regional median concavity from step 3 (reported in the run log). If it differs much from 0.45, rerun with it and compare. |
+| 3.2 | ksn is the least-squares slope of elevation against chi, with reference area A0 = 1 m². | `ksn.a0_m2` | With A0 = 1 m², the chi-plot slope equals ksn in m^0.9 (Perron & Royden, 2013). Integrating avoids the noise of cell-to-cell slopes. | Slope-area intercept at fixed concavity (noisier). |
+| 3.3 | Segments: each path is cut into consecutive 1 km pieces, measured up from its downstream end. A leftover piece shorter than 1 km at the channel head is dropped. | `ksn.segment_m` | Your instruction (1 km). Cutting from the downstream end puts the discarded remainder at the channel head, the least reliable part of a profile. Segments do not overlap, so each stretch of channel is counted once. | Sliding 1 km window at every node (overlapping, values not independent). |
+| 3.4 | Basin ksn (`ksn`) is the slope of elevation against chi for all channel nodes of the basin. The mean and median of the basin's 1 km segments are reported next to it. | none | Defined for every basin, including those with channels shorter than 1 km. | Use `ksn_segment_mean`. The two differ: the regression gives more weight to the upper network. |
+| 3.5 | Concavity method A, slope-area: channel links are grouped in bins 0.1 wide in log10(drainage area); a bin's gradient is its total drop divided by its total length; log gradient is regressed on log area. | `concavity.sa_bin_width_log10` | Log-binning is the standard way to tame slope-area scatter (Wobus et al., 2006). Total drop over total length is the mean gradient of the bin and needs no special treatment of flat cells (47% of channel cells on the test DEM have zero cell-to-cell slope). | Fixed vertical-interval slopes; trunk only. |
+| 3.6 | A slope-area result is flagged usable (`theta_sa_ok`) when at least 10 bins have data, i.e. about one order of magnitude of drainage area. | `concavity.sa_min_bins` | A power-law fit over a narrow range of area is unstable (with a 5-bin minimum, values on the test DEM ranged from -0.5 to 4.5). | Any other threshold; an R² threshold. |
+| 3.7 | Concavity method B, chi disorder: for each concavity from 0.05 to 1.0 in steps of 0.025, chi is computed, nodes are sorted by chi, and the disorder of the elevation sequence is measured. The concavity with least disorder is the best fit (Hergarten et al., 2016; Mudd et al., 2018). | `concavity.theta_grid` | Uses all tributaries, needs no slope calculation and no binning. | A wider or finer grid. Results at an end of the grid are flagged (`theta_chi_at_grid_end`). |
+| 3.8 | Uncertainty for method B: the calculation is repeated for the trunk plus every combination of three tributaries; the median and quartiles are reported (`theta_chi_median`, `_q25`, `_q75`). Above 100 combinations, 100 are drawn at random with a fixed seed. | `concavity.chi_max_combinations`, `random_seed` | The approach of Mudd et al. (2018). The seed is combined with the basin number, so the same basin always gets the same draw. | More combinations (slower). |
+| 3.9 | A chi result is flagged usable (`theta_chi_ok`) when the basin has at least three tributaries. | `concavity.chi_min_tributaries` | With fewer there are no combinations to give a spread. | none |
+| 3.10 | Flow direction of a segment: compass bearing from its upstream end to its downstream end (0 = flows north, 90 = flows east). | none | "Local flow direction" at the 1 km scale used for ksn. | Bearing of each cell-to-cell link (only 8 possible values with D8). |
+| 3.11 | Flow direction of a basin (`azimuth_mean`): bearing of the vector sum of all its channel links. `azimuth_strength` (0-1) says how consistently the links point that way. `trunk_azimuth` is the bearing from trunk head to outlet. | none | My reading of "local flow direction per basin": the average of the local directions. **Confirm this is what you meant.** | Use `trunk_azimuth`. |
+| 3.12 | Relief = highest elevation in the basin minus the outlet elevation. | none | The usual definition of basin relief. | Local relief in a moving window. |
+
+**Assumption behind both concavity methods:** each basin is treated as one population of channels obeying a single
+power law. Where uplift rate, rock type or a migrating knickpoint varies inside a basin, a single concavity is a
+description of the profile shape, not a measurement of an underlying constant. The two methods respond differently to
+such variation and are not expected to agree.
+
+## Step 4. Relationships (`04_relationships.py`)
+
+| # | Decision | Setting | Why |
+|---|---|---|---|
+| 4.1 | Rank-based statistics throughout (Spearman correlation, Kruskal-Wallis, Mann-Whitney), plus medians and quartiles. | none | ksn is strongly skewed and includes zeros. Rank statistics need no transformation and no assumption of normality. |
+| 4.2 | Every segment-level test is repeated at basin level. | none | Segments in one basin are not independent, which makes segment-level p-values too small. The basin-level row is the one to quote. |
+| 4.3 | Easting bins 10 km wide. | `relationships.easting_bin_km` | Same block size as the earlier analysis in this repository. |
+| 4.4 | Flow direction grouped into 8 compass sectors of 45°. | `relationships.azimuth_sectors` | Enough segments per sector for stable medians. |
+| 4.5 | To separate direction from location, each segment's ksn is divided by the median ksn of its easting bin before comparing sectors. | none | Direction and easting are correlated along this coast; this compares channels with their neighbours only. |
+| 4.6 | Concavity factors: drainage area, relief, easting, mean flow direction, basin ksn, trunk knickpoint (yes/no). One test each, then one least-squares regression with all of them, predictors standardised. | none | The factor list you approved. Flow direction is circular, so it enters as its cosine and sine. Only basins flagged usable for the method are included. |
+| 4.7 | Rock type is not included anywhere. | none | On hold until the geological map shapefile is available. |
+
+The script reports numbers and draws figures. It does not interpret them.
+
+## Step 5. Validation (`05_validate_tecdem.py`)
+
+| # | Decision | Setting | Why |
+|---|---|---|---|
+| 5.1 | Compare on the 22 stream traces stored in `DEM Analysis/S08E106_stream.mat`, applying the same ksn formula to TecDEM's stored profile and to the pipeline's channel nodes along the same trace. | `validation.*` | This is the only place in the repository where the hand-picked streams have coordinates. Same formula on both sides isolates differences in the data (DEM, flow routing, drainage area) from differences in the method. |
+| 5.2 | A trace point matches a pipeline channel node within 100 m. Only the matched stretch is used on both sides. | `validation.snap_m` | Channel positions on two different grids differ by a few cells. |
+| 5.3 | TecDEM row/column convention: the file stores the raster row in `x` and the column in `y`. | none | Verified: sampling the S08E106 tile at those positions reproduces the stored elevations (median difference 0-2 m). The other way round puts the streams in the sea. |
+| 5.4 | The published Table 1 values are not joined automatically. | optional `table1_mapping.csv` | The trace numbers in the file do not correspond to the stream numbers in Table 1 (the directions do not match, and the file has 22 streams where the table has 27 for this tile). Guessing the correspondence would not be repeatable. |
+
+## Sensitivity seen while testing
+
+The pipeline was run on a mosaic of the three SRTM tiles already in this repository (S08E106-108), as a stand-in for
+the combined DEM, at 30 m and at 90 m. Median segment ksn was 26.0 and 27.0; median slope-area concavity 0.53 and 0.48;
+median chi-disorder concavity 0.25 and 0.24. These are test numbers, not results. They show that cell size shifts the
+values somewhat and should be reported with them.
+
+## References (check before citing)
+
+- Flint, J.J. (1974). Stream gradient as a function of order, magnitude, and discharge. *Water Resources Research* 10, 969-973.
+- Hergarten, S., Robl, J., Stüwe, K. (2016). Tectonic geomorphology at small catchment sizes: extensions of the stream-power approach and the chi method. *Earth Surface Dynamics* 4, 1-9.
+- Kirby, E., Whipple, K.X. (2012). Expression of active tectonics in erosional landscapes. *Journal of Structural Geology* 44, 54-75.
+- Montgomery, D.R., Foufoula-Georgiou, E. (1993). Channel network source representation using digital elevation models. *Water Resources Research* 29, 3925-3934.
+- Mudd, S.M., Clubb, F.J., Gailleton, B., Hurst, M.D. (2018). How concave are river channels? *Earth Surface Dynamics* 6, 505-523.
+- Perron, J.T., Royden, L. (2013). An integral approach to bedrock river profile analysis. *Earth Surface Processes and Landforms* 38, 570-576.
+- Schwanghart, W., Scherler, D. (2014). TopoToolbox 2 - MATLAB-based software for topographic analysis and modeling in Earth surface sciences. *Earth Surface Dynamics* 2, 1-7.
+- Schwanghart, W., Scherler, D. (2017). Bumps in river profiles: uncertainty assessment and smoothing using quantile regression techniques. *Earth Surface Dynamics* 5, 821-839.
+- Shahzad, F., Gloaguen, R. (2011). TecDEM: A MATLAB based toolbox for tectonic geomorphology - Part 1: Drainage network preprocessing and stream profile analysis. *Computers & Geosciences* 37, 250-260.
+- Wobus, C., Whipple, K.X., Kirby, E., Snyder, N., Johnson, J., Spyropolou, K., Crosby, B., Sheehan, D. (2006). Tectonics from topography: procedures, promise, and pitfalls. *GSA Special Paper* 398, 55-74.
