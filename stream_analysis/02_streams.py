@@ -49,9 +49,26 @@ in_box = (lat <= b.get("outlet_lat_max", np.inf)) & (lon >= b.get("outlet_lon_mi
 outlets["status"] = np.select([cut, at_sea & in_box, at_sea, at_other_sea], ["cut_by_dem_edge", "selected", "sea_outside_limits", "other_sea"], "not_at_sea")
 outlets.to_csv(out / "outlets_all.csv", index=False)
 selected = outlets[outlets.status == "selected"]
+selected = selected.assign(coast_basin=selected.basin)
+n_coast = len(selected)
 
 # Keep only the channels of the selected basins; all node attributes below are for that network.
 s = s.subgraph(np.isin(basin_grid[rows, cols], selected.basin))
+
+# Optional uniform base level (as TAK's 'min_elevation'; Forte & Whipple, 2019): keep only channels at or above
+# it. Every channel that crosses it becomes an outlet with its own basin; drainage areas are unchanged.
+base_level = b.get("base_level_m", 0.0)
+if base_level > 0:
+    s = s.subgraph(tt.imposemin(s, dem) >= base_level)
+    rows, cols, x, y = node_table(s)
+    o = np.flatnonzero(s.streampoi("outlets"))
+    coast = basin_grid[rows[o], cols[o]]
+    basin_grid = fd.drainagebasins(outlets=s.stream[o]).z     # labels 1..k in outlet order, 0 elsewhere
+    lon, lat = to_lonlat.transform(x[o], y[o])
+    selected = pd.DataFrame(dict(basin=basin_grid[rows[o], cols[o]], x=x[o], y=y[o], lon=lon, lat=lat,
+                                 area_km2=acc.z[rows[o], cols[o]] * cell**2 / 1e6, status="selected", coast_basin=coast))
+    assert selected.basin.is_unique and (selected.basin > 0).all()
+    s = s.subgraph(basin_grid[rows, cols] > 0)                # drops channels left with a single node: no length to measure
 rows, cols, x, y = node_table(s)
 n, src, tgt = s.stream.size, np.asarray(s.source), np.asarray(s.target)
 lon, lat = to_lonlat.transform(x, y)
@@ -109,7 +126,11 @@ nodes[np.isin(s.stream, st.stream[kp])][["basin", "node", "x", "y", "lon", "lat"
 log(out, "\n## Step 2 - streams and basins")
 log(out, f"- Flow routing on {dem.shape[1]} x {dem.shape[0]} cells; channels where drainage area >= {b['min_area_km2']} km2.")
 log(out, f"- {len(outlets)} channel outlets: " + ", ".join(f"{v} {k_}" for k_, v in outlets.status.value_counts().items()) + ".")
-log(out, f"- Selected basins: {len(selected)}, total {selected.area_km2.sum():,.0f} km2, largest {selected.area_km2.max():,.0f} km2. "
+sel_coast = outlets[outlets.status == "selected"]
+log(out, f"- Selected basins: {n_coast}, total {sel_coast.area_km2.sum():,.0f} km2, largest {sel_coast.area_km2.max():,.0f} km2. "
          f"Rule: the outlet touches the sea that reaches the southern edge of the DEM. Extra limits: latitude <= {b.get('outlet_lat_max', 'unbounded')}, longitude {b.get('outlet_lon_min', 'unbounded')} to {b.get('outlet_lon_max', 'unbounded')}.")
+if base_level > 0:
+    log(out, f"- Base level {base_level} m: channels below it were dropped. The {n_coast} coastal basins become {len(selected)} basins with outlets at "
+             f"{base_level} m, total {selected.area_km2.sum():,.0f} km2, largest {selected.area_km2.max():,.0f} km2 ({selected.coast_basin.nunique()} coastal basins reach that elevation).")
 log(out, f"- Channel nodes written: {n:,} ({(dist[src] - dist[tgt]).sum() / 1e3:,.0f} km of channel).")
 log(out, f"- Trunk knickpoints at tolerance {cfg['knickpoints']['tolerance_m']} m: {int(kp.sum())} in {nodes.basin[np.isin(s.stream, st.stream[kp])].nunique()} basins.")

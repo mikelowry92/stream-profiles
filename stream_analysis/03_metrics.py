@@ -122,9 +122,16 @@ for name in ("outlets_all", "knickpoints"):
     t = pd.read_csv(out / f"{name}.csv")
     gpd.GeoDataFrame(t, geometry=gpd.points_from_xy(t.x, t.y), crs=crs).to_file(gpkg, layer=name)
 
+# Where the segments with no elevation drop sit: the evidence for (or against) a base level above sea level.
+band = pd.cut(segments.z_mean, [-np.inf, 2, 5, 10, 20, 30, 50, 100, 200, 500, np.inf], right=False)
+flat = segments.groupby(band, observed=False).ksn.agg(n_segments="size", n_ksn_zero=lambda v: int((v == 0).sum()))
+flat["share_ksn_zero"] = (flat.n_ksn_zero / flat.n_segments).round(3)
+flat.rename_axis("mean_elevation_m").reset_index().to_csv(out / "zero_ksn_by_elevation.csv", index=False)
+
 log(out, "\n## Step 3 - steepness, concavity, flow direction")
 log(out, f"- {len(segments):,} complete {seg_m} m segments in {segments.basin.nunique()} basins; "
          f"median ksn {segments.ksn.median():.1f} (theta_ref {cfg['ksn']['theta_ref']}, A0 {cfg['ksn']['a0_m2']} m2); {(segments.ksn == 0).sum()} segments have ksn = 0 (no elevation drop).")
+log(out, "- Share of segments with ksn = 0 by mean elevation (zero_ksn_by_elevation.csv): " + "; ".join(f"{i} m {r.share_ksn_zero:.0%} of {r.n_segments:.0f}" for i, r in flat[flat.n_segments > 0].iterrows()) + ".")
 log(out, f"- Basins: {len(basins)}; with no complete segment: {(basins.n_segments == 0).sum()}.")
 log(out, f"- Slope-area concavity: computed for {basins.theta_sa.notna().sum()} basins, {basins.theta_sa_ok.sum()} pass the >= {cc['sa_min_bins']} bins rule "
          f"(median theta of those {basins.theta_sa[basins.theta_sa_ok].median():.2f}).")

@@ -79,6 +79,9 @@ Key columns:
 The ksn map (`fig2_map_ksn`) uses matplotlib's multi-colour "turbo" scale (blue = low, red = high). To change it, add a
 line such as `ksn_colormap = "viridis"` under `[relationships]` in `config.toml` ("viridis" is the colour-blind-safe choice).
 
+To start profiles at a fixed elevation instead of sea level, add `base_level_m = 10` (or another value) under `[basins]`
+in `config.toml`; see item 2.9 in `DECISIONS.md` and `out/zero_ksn_by_elevation.csv`.
+
 Every figure carries the DEM checksum, code version and run date in its bottom-right corner.
 
 ## Describing the method in the paper

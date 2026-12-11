@@ -141,7 +141,8 @@ for (status, colour, marker) in (("selected", "#1757ac", "o"), ("cut_by_dem_edge
     if len(o):
         ax.scatter(o.x / 1e3, o.y / 1e3, s=10, c=colour, marker=marker, linewidths=0.6, label=f"{status.replace('_', ' ').replace('dem', 'DEM')} ({len(o)})", zorder=3)
 ax.legend(title="Channel outlets", loc="lower left", fontsize=7)
-ax.set_title(f"Basin selection: {len(polys)} basins reach the sea on the DEM's southern side and are complete on the DEM", loc="left")
+bl = cfg["basins"].get("base_level_m", 0.0)
+ax.set_title(f"Basin selection: {len(polys)} basins drain to the sea on the DEM's southern side and are complete on the DEM" + (f" (outlets at {bl} m)" if bl > 0 else ""), loc="left")
 savefig(fig, out, "fig1_basin_selection")
 
 # Map: ksn of the 1 km segments.
