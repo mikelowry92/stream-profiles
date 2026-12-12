@@ -62,11 +62,13 @@ only affects later steps.
 | `ksn_theta_sensitivity.csv` | easting bin | Median segment ksn at the reference concavity and at 0.3 and 0.6, raw and divided by each one's overall median. |
 | `ksn_by_elevation_easting.csv` | elevation band and easting bin | Median segment ksn, to show where along the streams the steepness is. |
 | `ksn_elevation_trend_by_basin.csv` | basin with at least 5 segments | Rank correlation of segment ksn with elevation inside the basin (positive = steeper upstream). |
+| `ksn_by_axis_angle.csv` | longitude band and angle bin | Median and quartiles of segment ksn by angle between flow direction and the 195° axis. |
+| `terrace_vs_ksn.csv`, `terrace_stats.csv` | listed stream; test | Only if `terrace_rates.csv` is present: uplift rate, matched basin, match distance, basin median ksn; and the rank correlations. |
 | `stats.csv` | test | Every statistical test: what was tested, at which level, statistic, p, n. |
 | `concavity_ols.csv` | predictor | Regression of concavity on all factors together. |
 | `validation_tecdem.csv` | TecDEM trace | ksn from TecDEM's stored profile and from this pipeline on the same trace. |
 | `streams.gpkg` | | GIS layers in one GeoPackage (opens in QGIS and ArcGIS Pro): `basins`, `segments_1km`, `trunks`, `outlets_all`, `knickpoints`, `tecdem_traces`, all with the attributes above. |
-| `figures/` | | Figures 1-11 as PNG and PDF, and `profile_atlas.pdf` (long profile and chi plot for the 40 largest basins). |
+| `figures/` | | Figures 1-13 as PNG and PDF, and `profile_atlas.pdf` (long profile and chi plot for the 40 largest basins). |
 | `provenance.json` | | DEM file name, size and SHA-256 checksum, code version, the full configuration, and the version of every package. |
 | `run_log.md` | | What this run did, in words and counts. |
 | `dem_work.tif`, `mask.tif`, `basins.tif`, `basins_base.csv`, `chi_grid.npy` | | Intermediate grids and tables. |
@@ -108,6 +110,11 @@ A template. Take the bracketed values from `out/run_log.md` and `out/provenance.
 `DEM Analysis/S08E106_stream.mat` holds 22 stream traces picked in TecDEM, with their elevations, drainage areas and
 distances. Step 5 applies the same ksn formula to those stored profiles and to this pipeline's channels along the same
 traces, and writes both values side by side.
+
+**Terrace uplift rates.** `terrace_rates.csv` in this folder lists a rate and a stream-mouth position per stream
+(columns `stream,rate_mm_yr,mouth_lon,mouth_lat`). Step 6 matches each mouth to a coastal basin and compares the rate
+with that basin's median ksn (`fig13_terrace_vs_ksn`). The file ships with the ten rates from the earlier re-analysis:
+check every row, and replace or extend it when new terrace results are available. Delete the file to skip the step.
 
 The published Table 1 values are **not** compared automatically, because the trace numbers in that file do not line up
 with the stream numbers in Table 1. If you can say which trace is which Table 1 stream (the traces are in

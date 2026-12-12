@@ -1,0 +1,19 @@
+# Uplift rates for the ten numbered streams used in the earlier re-analysis (ksn_reanalysis/tests).
+# Rates were read from the labels on "Marine Terrace Uplift Rates/Java Uplift Rates Map.pdf".
+# Mouth positions for streams 2-34 are the coastal outlets, on the SRTM test mosaic, of the basins the earlier
+# re-analysis assigned to those streams. Stream 39 is left at its approximate earlier position: its basin differs
+# between DEMs (625 km2 at 90 m, part of a 1,147 km2 basin at 30 m), so it needs placing by hand.
+# earlier_basin_km2 is the basin area in the earlier re-analysis, for comparison with basin_km2 in the output.
+# CHECK EVERY ROW before quoting results: correct rates and positions here, then rerun 06_terraces.py.
+# Stream 20 has two candidate rates: 1.4 (map label) and 0.5 (profile sheet). The map label is used here.
+stream,rate_mm_yr,mouth_lon,mouth_lat,earlier_basin_km2
+2,0.5,106.4888,-7.3742,217
+9,0.5,106.8923,-7.4358,201
+15,0.57,107.2131,-7.4750,125
+20,1.4,107.3458,-7.4941,234
+21,2.7,107.4252,-7.5037,420
+25,1.3,107.4603,-7.5141,119
+26,0.94,107.4954,-7.5343,31
+29,0.46,107.6546,-7.6114,42
+34,0.35,108.0095,-7.7478,152
+39,0.32,108.21,-7.760,625

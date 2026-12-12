@@ -82,6 +82,19 @@ for col, label in (("ksn", "ksn vs flow direction"), ("ksn_rel", f"ksn relative 
         record(label, "basin", f"Kruskal-Wallis H across the {len(groups)} sectors with >= 5 basins", r.statistic, r.pvalue, sum(map(len, groups)),
                "basin chi-plot ksn by sector of basin mean flow direction")
 
+# Flow direction measured from one axis (0-90 degrees), per degree of longitude: location against orientation in one figure.
+axis = R.get("axis_azimuth", 195.0)
+from_axis = lambda az: np.abs(((az - axis + 90) % 180) - 90)
+seg["angle_bin"] = np.minimum(from_axis(seg.azimuth), 89.999) // 15 * 15
+seg["lon_band"] = np.floor(seg.lon)
+by_ax = quartiles(seg.groupby(["lon_band", "angle_bin"]).ksn).rename(columns=dict(n="n_segments"))
+by_ax.reset_index().to_csv(out / "ksn_by_axis_angle.csv", index=False)
+for col, label in (("ksn", "ksn"), ("ksn_rel", f"ksn relative to {w} km easting-bin median")):
+    ok = bas[np.isfinite(bas[col]) & bas.azimuth_mean.notna()]
+    r = st.spearmanr(from_axis(ok.azimuth_mean), ok[col])
+    record(f"{label} vs angle from the {axis:g} degree axis", "basin", "Spearman rho", r.statistic, r.pvalue, len(ok),
+           "basin mean flow direction; 0 = along the axis, 90 = at right angles to it")
+
 # ---------------- checks on the ksn pattern: reference concavity, position along the stream, knickpoints ----------------
 nodes = pd.read_csv(out / "channel_nodes.csv")
 kp = pd.read_csv(out / "knickpoints.csv").merge(nodes[["node", "chi"]], on="node")
@@ -230,18 +243,38 @@ fig.colorbar(plt.cm.ScalarMappable(norm, SEQ), ax=axes, shrink=0.4, extend="both
 savefig(fig, out, "fig3_map_concavity")
 
 # ksn against easting.
-fig, ax = plt.subplots(figsize=(9, 4.2))
-pos = seg[seg.ksn > 0]
 floor = 0.1                                                    # bottom of the log axis; lower values (and zeros) are off the plot
-ax.scatter(pos.easting_km, pos.ksn, s=2, c="#c2c2c2", linewidths=0, alpha=0.5, rasterized=True,
-           label=f"{cfg['ksn']['segment_m']} m segments (n={len(seg):,}; {(seg.ksn < floor).sum()} below {floor} not shown)")
 mid = by_e.index + w / 2
-ax.fill_between(mid, by_e.ksn_q25.clip(floor), by_e.ksn_q75.clip(floor), color=BLUE, alpha=0.25, linewidth=0, label=f"interquartile range per {w} km bin")
-ax.plot(mid, by_e.ksn_median.clip(floor), color=BLUE, linewidth=2, marker="o", markersize=3, label=f"median per {w} km bin")
-ax.set(yscale="log", ylim=(floor, None), xlabel="Easting (km, UTM 48S)", ylabel=f"ksn (m$^{{{2 * cfg['ksn']['theta_ref']:.1f}}}$)")
+
+
+def draw_easting(ax):
+    pos = seg[seg.ksn > 0]
+    ax.scatter(pos.easting_km, pos.ksn, s=2, c="#c2c2c2", linewidths=0, alpha=0.5, rasterized=True,
+               label=f"{cfg['ksn']['segment_m']} m segments (n={len(seg):,}; {(seg.ksn < floor).sum()} below {floor} not shown)")
+    ax.fill_between(mid, by_e.ksn_q25.clip(floor), by_e.ksn_q75.clip(floor), color=BLUE, alpha=0.25, linewidth=0, label=f"interquartile range per {w} km bin")
+    ax.plot(mid, by_e.ksn_median.clip(floor), color=BLUE, linewidth=2, marker="o", markersize=3, label=f"median per {w} km bin")
+    ax.set(yscale="log", ylim=(floor, None), xlabel="Easting (km, UTM 48S)", ylabel=f"ksn (m$^{{{2 * cfg['ksn']['theta_ref']:.1f}}}$)")
+
+
+fig, ax = plt.subplots(figsize=(9, 4.2))
+draw_easting(ax)
 ax.set_title("Normalised steepness against easting", loc="left")
 ax.legend(loc="upper left", fontsize=7, ncols=3)
 savefig(fig, out, "fig4_ksn_vs_easting")
+
+# Location against orientation, side by side (the layout of the manuscript's proposed figure).
+fig, axes = plt.subplots(1, 2, figsize=(11, 4.2), sharey=True)
+draw_easting(axes[0])
+axes[0].set_title(f"Steepness along the coast (median and interquartile range per {w} km)", loc="left")
+for band, colour in zip(sorted(seg.lon_band.unique()), (BLUE, ORANGE, "#008a17", "#6a4ce2", "#ec4647")):   # shortcut: five colours, so at most five degrees of longitude
+    d = by_ax.loc[band]
+    d = d[d.n_segments >= 5]
+    axes[1].fill_between(d.index + 7.5, d.q25.clip(floor), d.q75.clip(floor), color=colour, alpha=0.13, linewidth=0)
+    axes[1].plot(d.index + 7.5, d["median"].clip(floor), "-o", color=colour, linewidth=2, markersize=4, label=f"{band:.0f}-{band + 1:.0f}°E (n={int(d.n_segments.sum()):,})")
+axes[1].set(xlim=(0, 90), xticks=range(0, 91, 15), xlabel=f"Angle between flow direction and the {axis:g}° axis (°)\n0 = along the axis, 90 = at right angles to it")
+axes[1].set_title("Steepness by flow direction within each degree of longitude\n(median and interquartile range per 15°)", loc="left")
+axes[1].legend(fontsize=7, loc="lower left")
+savefig(fig, out, "fig12_ksn_location_vs_axis")
 
 # ksn against flow direction.
 fig, axes = plt.subplots(1, 2, figsize=(9, 3.8))
@@ -373,4 +406,4 @@ with PdfPages(out / "figures" / "profile_atlas.pdf") as pdf:
 
 log(out, "\n## Step 4 - relationships and figures")
 log(out, f"- {len(stats)} test results in stats.csv; binned tables in ksn_by_easting.csv and ksn_by_azimuth.csv; regression in concavity_ols.csv.")
-log(out, f"- Figures 1-7 and 9-11 as PNG and PDF, and profile_atlas.pdf for the {len(top)} largest basins, in figures/.")
+log(out, f"- Figures 1-7 and 9-12 as PNG and PDF, and profile_atlas.pdf for the {len(top)} largest basins, in figures/.")
