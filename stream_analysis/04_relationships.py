@@ -49,7 +49,8 @@ record("ksn vs easting", "segment", "Spearman rho", r.statistic, r.pvalue, len(s
 r = st.spearmanr(bas.easting_km, bas.ksn)
 record("ksn vs easting", "basin", "Spearman rho", r.statistic, r.pvalue, len(bas), "basin chi-plot ksn against basin-centroid easting")
 # Spearman only detects a steady rise or fall. This asks whether easting bins differ at all, which also catches a hump.
-groups = [g.ksn.to_numpy() for _, g in bas.groupby(np.floor(bas.easting_km / w) * w) if len(g) >= 5]
+bas["easting_bin"] = np.floor(bas.easting_km / w) * w
+groups = [g.ksn.to_numpy() for _, g in bas.groupby("easting_bin") if len(g) >= 5]
 if len(groups) >= 2:
     r = st.kruskal(*groups)
     record("ksn vs easting", "basin", f"Kruskal-Wallis H across the {len(groups)} {w} km bins with >= 5 basins", r.statistic, r.pvalue, sum(map(len, groups)),
@@ -73,11 +74,13 @@ for col, label in (("ksn", "ksn vs flow direction"), ("ksn_rel", f"ksn relative 
     ok = seg[np.isfinite(seg[col])]
     r = st.kruskal(*[g[col].to_numpy() for _, g in ok.groupby("sector")])
     record(label, "segment", f"Kruskal-Wallis H across {k} sectors", r.statistic, r.pvalue, len(ok), NOT_INDEP)
-groups = [g.ksn.to_numpy() for _, g in bas.groupby("sector") if len(g) >= 5]
-if len(groups) >= 2:
-    r = st.kruskal(*groups)
-    record("ksn vs flow direction", "basin", f"Kruskal-Wallis H across the {len(groups)} sectors with >= 5 basins", r.statistic, r.pvalue, sum(map(len, groups)),
-           "basin chi-plot ksn by sector of basin mean flow direction")
+bas["ksn_rel"] = bas.ksn / bas.groupby("easting_bin").ksn.transform("median")    # same correction as for segments, with basin values
+for col, label in (("ksn", "ksn vs flow direction"), ("ksn_rel", f"ksn relative to {w} km easting-bin median vs flow direction")):
+    groups = [g[col].to_numpy() for _, g in bas[np.isfinite(bas[col])].groupby("sector") if len(g) >= 5]
+    if len(groups) >= 2:
+        r = st.kruskal(*groups)
+        record(label, "basin", f"Kruskal-Wallis H across the {len(groups)} sectors with >= 5 basins", r.statistic, r.pvalue, sum(map(len, groups)),
+               "basin chi-plot ksn by sector of basin mean flow direction")
 
 # ---------------- concavity against basin properties ----------------
 METHODS = (("theta_sa", "theta_sa_ok", "slope-area", BLUE), ("theta_chi_median", "theta_chi_ok", "chi disorder", ORANGE))
