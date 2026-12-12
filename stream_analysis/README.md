@@ -42,8 +42,9 @@ only affects later steps.
 ## Check these first
 
 1. **`out/figures/fig1_basin_selection.png`**: are the blue basins the ones you mean by "south coast", and does
-   the coastline look right? If not, adjust `outlet_lat_max` (and the optional longitude limits) or
-   `sea_level_m` in `config.toml` and rerun. The defaults were chosen without seeing the new DEM.
+   the coastline look right? A basin is selected when it reaches the body of sea that touches the southern edge
+   of the DEM and lies wholly inside the DEM. `outlet_lat_max` and the optional longitude limits in `config.toml`
+   can narrow that further.
 2. **`out/run_log.md`**: input DEM details, how many basins were selected and excluded, and how many basins
    were large enough for each concavity method.
 3. **`out/validation_tecdem.csv`** and `fig8_validation`: agreement with the hand-picked TecDEM streams.
@@ -58,11 +59,18 @@ only affects later steps.
 | `knickpoints.csv` | knickpoint | Position, elevation, drainage area on basin trunks. |
 | `outlets_all.csv` | channel outlet | Every outlet on the DEM with the reason it was selected or excluded. |
 | `ksn_by_easting.csv`, `ksn_by_azimuth.csv` | bin | Median and quartiles of segment ksn per 10 km of easting and per compass sector. |
+| `ksn_theta_sensitivity.csv` | easting bin | Median segment ksn at the reference concavity and at 0.3 and 0.6, raw and divided by each one's overall median. |
+| `ksn_by_elevation_easting.csv` | elevation band and easting bin | Median segment ksn, to show where along the streams the steepness is. |
+| `ksn_elevation_trend_by_basin.csv` | basin with at least 5 segments | Rank correlation of segment ksn with elevation inside the basin (positive = steeper upstream). |
+| `ksn_by_axis_angle.csv` | longitude band and angle bin | Median and quartiles of segment ksn by angle between flow direction and the 195° axis. |
+| `terrace_vs_ksn.csv`, `terrace_stats.csv` | listed stream; test | Only if `terrace_rates.csv` is present: uplift rate, matched basin, match distance, basin median ksn; and the rank correlations. |
+| `segments_lithology.csv`, `basins_lithology.csv` | segment; basin | Only if geology shapefiles are present: map unit, formation and lithology class, and ksn relative to its class, unit and easting bin. |
+| `ksn_by_lithology.csv`, `ksn_lithology_easting.csv`, `lithology_stats.csv` | class; easting bin; test | ksn by lithology class; ksn along the coast as measured and with rock type held fixed; the tests and R² values. |
 | `stats.csv` | test | Every statistical test: what was tested, at which level, statistic, p, n. |
 | `concavity_ols.csv` | predictor | Regression of concavity on all factors together. |
 | `validation_tecdem.csv` | TecDEM trace | ksn from TecDEM's stored profile and from this pipeline on the same trace. |
 | `streams.gpkg` | | GIS layers in one GeoPackage (opens in QGIS and ArcGIS Pro): `basins`, `segments_1km`, `trunks`, `outlets_all`, `knickpoints`, `tecdem_traces`, all with the attributes above. |
-| `figures/` | | Figures 1-8 as PNG and PDF, and `profile_atlas.pdf` (long profile and chi plot for the 40 largest basins). |
+| `figures/` | | Figures 1-14 as PNG and PDF, and `profile_atlas.pdf` (long profile and chi plot for the 40 largest basins). |
 | `provenance.json` | | DEM file name, size and SHA-256 checksum, code version, the full configuration, and the version of every package. |
 | `run_log.md` | | What this run did, in words and counts. |
 | `dem_work.tif`, `mask.tif`, `basins.tif`, `basins_base.csv`, `chi_grid.npy` | | Intermediate grids and tables. |
@@ -70,10 +78,17 @@ only affects later steps.
 Key columns:
 
 - `ksn`: normalised steepness index, reference concavity and reference area from `config.toml` (0.45 and 1 m² give units of m^0.9).
+- `ksn_theta_0p3`, `ksn_theta_0p6`: ksn recomputed at reference concavities 0.3 and 0.6 (units m^0.6 and m^1.2, so compare patterns, not values).
 - `azimuth`: direction of flow as a compass bearing, 0 = towards north, 90 = towards east.
 - `theta_sa`, `theta_sa_ok`: slope-area concavity, and whether the basin met the minimum-bins rule.
 - `theta_chi_median`, `theta_chi_q25`, `theta_chi_q75`, `theta_chi_ok`: chi-disorder concavity (median and quartiles over tributary combinations), and whether the basin met the minimum-tributaries rule. `theta_chi` is the value using all tributaries at once.
 - `easting_km`: for segments, the segment midpoint; for basins, the basin centroid (UTM 48S).
+
+The ksn map (`fig2_map_ksn`) uses matplotlib's multi-colour "turbo" scale (blue = low, red = high). To change it, add a
+line such as `ksn_colormap = "viridis"` under `[relationships]` in `config.toml` ("viridis" is the colour-blind-safe choice).
+
+To start profiles at a fixed elevation instead of sea level, add `base_level_m = 10` (or another value) under `[basins]`
+in `config.toml`; see item 2.9 in `DECISIONS.md` and `out/zero_ksn_by_elevation.csv`.
 
 Every figure carries the DEM checksum, code version and run date in its bottom-right corner.
 
@@ -97,6 +112,18 @@ A template. Take the bracketed values from `out/run_log.md` and `out/provenance.
 `DEM Analysis/S08E106_stream.mat` holds 22 stream traces picked in TecDEM, with their elevations, drainage areas and
 distances. Step 5 applies the same ksn formula to those stored profiles and to this pipeline's channels along the same
 traces, and writes both values side by side.
+
+**Terrace uplift rates.** `terrace_rates.csv` in this folder lists a rate and a stream-mouth position per stream
+(columns `stream,rate_mm_yr,mouth_lon,mouth_lat`). Step 6 matches each mouth to a coastal basin and compares the rate
+with that basin's median ksn (`fig13_terrace_vs_ksn`). The file ships with the ten rates from the earlier re-analysis:
+check every row, and replace or extend it when new terrace results are available. Delete the file to skip the step.
+
+**Rock type.** Make a folder `geology/` in this folder and unzip the geological map shapefiles into it (polygons with
+columns `SYMBOLS`, `FORMATION` and `CLASS_LITH`). Step 7 then gives every segment a map unit and lithology class and
+compares ksn with and without rock type held fixed (`fig14_lithology`). The folder is ignored by git. Before citing,
+establish where the map comes from: the files tested were downloaded from an aggregator site and appear to be the
+Geological Agency of Indonesia's digital geology compiled from its systematic map sheets; the original publisher,
+scale and licence need confirming. `lithology_classes.csv` lists the class labels that are merged.
 
 The published Table 1 values are **not** compared automatically, because the trace numbers in that file do not line up
 with the stream numbers in Table 1. If you can say which trace is which Table 1 stream (the traces are in
