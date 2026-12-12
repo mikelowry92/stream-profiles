@@ -59,11 +59,14 @@ only affects later steps.
 | `knickpoints.csv` | knickpoint | Position, elevation, drainage area on basin trunks. |
 | `outlets_all.csv` | channel outlet | Every outlet on the DEM with the reason it was selected or excluded. |
 | `ksn_by_easting.csv`, `ksn_by_azimuth.csv` | bin | Median and quartiles of segment ksn per 10 km of easting and per compass sector. |
+| `ksn_theta_sensitivity.csv` | easting bin | Median segment ksn at the reference concavity and at 0.3 and 0.6, raw and divided by each one's overall median. |
+| `ksn_by_elevation_easting.csv` | elevation band and easting bin | Median segment ksn, to show where along the streams the steepness is. |
+| `ksn_elevation_trend_by_basin.csv` | basin with at least 5 segments | Rank correlation of segment ksn with elevation inside the basin (positive = steeper upstream). |
 | `stats.csv` | test | Every statistical test: what was tested, at which level, statistic, p, n. |
 | `concavity_ols.csv` | predictor | Regression of concavity on all factors together. |
 | `validation_tecdem.csv` | TecDEM trace | ksn from TecDEM's stored profile and from this pipeline on the same trace. |
 | `streams.gpkg` | | GIS layers in one GeoPackage (opens in QGIS and ArcGIS Pro): `basins`, `segments_1km`, `trunks`, `outlets_all`, `knickpoints`, `tecdem_traces`, all with the attributes above. |
-| `figures/` | | Figures 1-8 as PNG and PDF, and `profile_atlas.pdf` (long profile and chi plot for the 40 largest basins). |
+| `figures/` | | Figures 1-11 as PNG and PDF, and `profile_atlas.pdf` (long profile and chi plot for the 40 largest basins). |
 | `provenance.json` | | DEM file name, size and SHA-256 checksum, code version, the full configuration, and the version of every package. |
 | `run_log.md` | | What this run did, in words and counts. |
 | `dem_work.tif`, `mask.tif`, `basins.tif`, `basins_base.csv`, `chi_grid.npy` | | Intermediate grids and tables. |
@@ -71,6 +74,7 @@ only affects later steps.
 Key columns:
 
 - `ksn`: normalised steepness index, reference concavity and reference area from `config.toml` (0.45 and 1 m² give units of m^0.9).
+- `ksn_theta_0p3`, `ksn_theta_0p6`: ksn recomputed at reference concavities 0.3 and 0.6 (units m^0.6 and m^1.2, so compare patterns, not values).
 - `azimuth`: direction of flow as a compass bearing, 0 = towards north, 90 = towards east.
 - `theta_sa`, `theta_sa_ok`: slope-area concavity, and whether the basin met the minimum-bins rule.
 - `theta_chi_median`, `theta_chi_q25`, `theta_chi_q75`, `theta_chi_ok`: chi-disorder concavity (median and quartiles over tributary combinations), and whether the basin met the minimum-tributaries rule. `theta_chi` is the value using all tributaries at once.

@@ -43,6 +43,21 @@ segments = pd.DataFrame(dict(
     easting_km=(g.x.mean() / 1e3).round(3), dist_outlet_km=(lo.dist_m / 1e3).round(3), length_m=(hi.dist_m - lo.dist_m).round(1),
     z_mean=g.z.mean().round(1), drop_m=(hi.z - lo.z).round(2), area_km2=g.area_km2.median(),
     ksn=np.round(ksn, 4) + 0, ksn_r2=r2, n_nodes=n_nodes.astype(int), azimuth=azimuth(lo.x - hi.x, lo.y - hi.y).round(1))).reset_index(drop=True)
+
+# Steepness again at other reference concavities (sensitivity check). Chi for each comes from step 2's grid.
+def ksn_at(j, groups, rows):
+    return group_slope(groups, chi_grid[rows, j].astype(float), nodes.z.to_numpy()[rows])[0]
+
+
+alt = {}
+for t in [cfg["ksn"]["theta_ref"], *cfg["ksn"].get("theta_sensitivity", [0.3, 0.6])]:
+    j = int(np.argmin(np.abs(thetas - t)))
+    assert np.isclose(thetas[j], t), f"{t} is not on concavity.theta_grid"
+    alt[f"ksn_theta_{t:g}".replace(".", "p")] = j
+j_ref = alt.pop(next(iter(alt)))                               # self-check: the grid reproduces the main ksn
+assert np.allclose(ksn_at(j_ref, sn.segment.to_numpy(), sn.node.to_numpy()), ksn, rtol=1e-3, atol=1e-3)
+for c, j in alt.items():
+    segments[c] = np.round(ksn_at(j, sn.segment.to_numpy(), sn.node.to_numpy()), 4) + 0
 segments.to_csv(out / "segments.csv", index=False)
 
 # ---- basins ----
@@ -52,6 +67,8 @@ codes = gb.ngroup().to_numpy()
 ksn_b, r2_b, n_b = group_slope(codes, nodes.chi.to_numpy(), nodes.z.to_numpy())
 first = gb.basin.first()                                       # basin ids in group order
 basins.loc[first.to_numpy(), ["ksn", "ksn_r2", "n_channel_nodes"]] = np.column_stack([ksn_b, r2_b, n_b])
+for c, j in alt.items():
+    basins.loc[first.to_numpy(), c] = ksn_at(j, codes, nodes.node.to_numpy())
 sg = segments.groupby("basin").ksn
 basins["ksn_segment_mean"], basins["ksn_segment_median"], basins["n_segments"] = sg.mean(), sg.median(), sg.size()
 basins["n_segments"] = basins.n_segments.fillna(0).astype(int)

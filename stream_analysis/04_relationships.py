@@ -82,6 +82,55 @@ for col, label in (("ksn", "ksn vs flow direction"), ("ksn_rel", f"ksn relative 
         record(label, "basin", f"Kruskal-Wallis H across the {len(groups)} sectors with >= 5 basins", r.statistic, r.pvalue, sum(map(len, groups)),
                "basin chi-plot ksn by sector of basin mean flow direction")
 
+# ---------------- checks on the ksn pattern: reference concavity, position along the stream, knickpoints ----------------
+nodes = pd.read_csv(out / "channel_nodes.csv")
+kp = pd.read_csv(out / "knickpoints.csv").merge(nodes[["node", "chi"]], on="node")
+ref = cfg["ksn"]["theta_ref"]
+kcols = {"ksn": ref, **{c: float(c[10:].replace("p", ".")) for c in seg.columns if c.startswith("ksn_theta_")}}   # column -> its concavity
+
+# 1. Is the easting pattern the same at another reference concavity? Units differ between concavities, so each
+#    column is divided by its own all-segment median before comparing.
+sens = seg.groupby("easting_bin")[list(kcols)].median()
+sens = sens.join((sens / seg[list(kcols)].median()).add_suffix("_rel"))
+sens.insert(0, "n_segments", seg.groupby("easting_bin").size())
+sens.reset_index().to_csv(out / "ksn_theta_sensitivity.csv", index=False)
+for c, t in list(kcols.items())[1:]:
+    r = st.spearmanr(sens.ksn, sens[c])
+    record(f"ksn easting pattern: concavity {t:g} vs {ref:g}", "easting bin", "Spearman rho of bin medians", r.statistic, r.pvalue, len(sens),
+           f"1 = same pattern along the coast; highest bin starts at {sens[c].idxmax():.0f} km vs {sens.ksn.idxmax():.0f} km")
+    groups = [g[c].to_numpy() for _, g in bas[np.isfinite(bas[c])].groupby("easting_bin") if len(g) >= 5]
+    if len(groups) >= 2:
+        r = st.kruskal(*groups)
+        record(f"ksn (concavity {t:g}) vs easting", "basin", f"Kruskal-Wallis H across the {len(groups)} {w} km bins with >= 5 basins", r.statistic, r.pvalue, sum(map(len, groups)))
+
+# 2. Where along the streams is the steepness? Medians by elevation band and easting bin, and inside each basin
+#    the rank correlation of segment ksn with segment elevation, tested across basins.
+cuts = R.get("elevation_bands_m", [100, 300, 1000])
+band_names = [f"below {cuts[0]} m", *[f"{a}-{b} m" for a, b in zip(cuts, cuts[1:])], f"above {cuts[-1]} m"]
+seg["elev_band"] = pd.cut(seg.z_mean, [-np.inf, *cuts, np.inf], right=False, labels=band_names)
+gz = seg.groupby(["elev_band", "easting_bin"], observed=True)
+by_z = gz[list(kcols)].median()
+by_z.insert(0, "n_segments", gz.size())
+by_z.reset_index().to_csv(out / "ksn_by_elevation_easting.csv", index=False)
+big = seg[seg.groupby("basin").basin.transform("size") >= 5]
+trend = pd.DataFrame({c: big.groupby("basin").apply(lambda g: g[c].corr(g.z_mean, method="spearman")) for c in kcols}).add_prefix("rho_")
+trend.insert(0, "n_segments", big.groupby("basin").size())
+trend.insert(0, "easting_km", bas.set_index("basin").easting_km)
+trend.reset_index().to_csv(out / "ksn_elevation_trend_by_basin.csv", index=False)
+for c, t in kcols.items():
+    v = trend["rho_" + c].dropna()
+    if len(v) >= 10:
+        record(f"ksn (concavity {t:g}) vs elevation within basins", "basin", "median of per-basin Spearman rho; p from Wilcoxon signed-rank", v.median(), st.wilcoxon(v).pvalue, len(v),
+               f"basins with >= 5 segments; positive = steeper upstream; {(v > 0).mean():.0%} of basins positive")
+
+# 3. Knickpoints: elevation and chi (distance upstream scaled by drainage area) along the coast.
+kp["easting_km"] = kp.x / 1e3
+for col, name in (("z", "elevation"), ("chi", "chi")):
+    if len(kp) >= 10:
+        r = st.spearmanr(kp.easting_km, kp[col])
+        record(f"knickpoint {name} vs easting", "knickpoint", "Spearman rho", r.statistic, r.pvalue, len(kp),
+               f"median {kp[col].median():.4g}, IQR {kp[col].quantile(.25):.4g}-{kp[col].quantile(.75):.4g}; knickpoints in {kp.basin.nunique()} basins, several can share a basin")
+
 # ---------------- concavity against basin properties ----------------
 METHODS = (("theta_sa", "theta_sa_ok", "slope-area", BLUE), ("theta_chi_median", "theta_chi_ok", "chi disorder", ORANGE))
 both = bas[bas.theta_sa_ok & bas.theta_chi_ok]
@@ -254,9 +303,50 @@ for row, (col, okcol, label, colour) in zip(axes, METHODS):
     row[0].set_ylim(-0.2, 1.5)
 savefig(fig, out, "fig7_concavity_factors")
 
+# Check 1: the easting pattern at each reference concavity.
+fig, ax = plt.subplots(figsize=(9, 3.8))
+for (c, t), colour in zip(kcols.items(), (BLUE, ORANGE, "#008a17", "#6a4ce2", "#ec4647")):   # shortcut: five colours, so at most four sensitivity values are drawn
+    ax.plot(sens.index + w / 2, sens[c + "_rel"], color=colour, linewidth=2.2 if c == "ksn" else 1.3, marker="o", markersize=3,
+            label=f"reference concavity {t:g}" + (" (used in every other figure)" if c == "ksn" else ""))
+ax.axhline(1, color="#c2c2c2", linewidth=1)
+ax.set(yscale="log", xlabel="Easting (km, UTM 48S)", ylabel=f"median ksn per {w} km bin\n/ median ksn of all segments")
+ax.set_title("Does the pattern along the coast depend on the reference concavity?", loc="left")
+ax.legend(fontsize=7, ncols=3, loc="lower center")
+savefig(fig, out, "fig9_ksn_theta_sensitivity")
+
+# Check 2: steepness by elevation band along the coast, and the within-basin trend with elevation.
+fig, axes = plt.subplots(1, 2, figsize=(11, 3.8), width_ratios=(3, 2))
+for name, colour in zip(band_names, SEQ(np.linspace(0.1, 1, len(band_names)))):
+    if name in by_z.index.get_level_values(0):
+        d = by_z.loc[name]
+        d = d[d.n_segments >= 5]
+        axes[0].plot(d.index + w / 2, d.ksn.clip(0.1), color=colour, linewidth=1.6, marker="o", markersize=3, label=f"{name} (n={int(by_z.loc[name].n_segments.sum()):,})")
+axes[0].set(yscale="log", xlabel="Easting (km, UTM 48S)", ylabel=f"median ksn (m$^{{{2 * ref:.1f}}}$) per {w} km bin")
+axes[0].set_title("Steepness along the coast by segment elevation (bins with >= 5 segments)", loc="left")
+axes[0].legend(fontsize=7, ncols=2, loc="upper left")
+axes[1].scatter(trend.easting_km, trend.rho_ksn, s=4 + 2 * np.sqrt(trend.n_segments), c=BLUE, alpha=0.6, linewidths=0)
+axes[1].axhline(0, color=INK, linewidth=1)
+axes[1].set(xlabel="Basin-centroid easting (km)", ylabel="rank correlation of segment ksn\nwith elevation, per basin", ylim=(-1.05, 1.05))
+axes[1].set_title(f"Above 0 = steeper upstream ({len(trend)} basins with >= 5 segments;\nlarger dot = more segments)", loc="left")
+savefig(fig, out, "fig10_ksn_along_stream")
+
+# Check 3: knickpoint elevation and chi along the coast, and elevations against where trunk channel exists.
+fig, axes = plt.subplots(1, 3, figsize=(12, 3.6))
+for ax, col, lab in ((axes[0], "z", "Knickpoint elevation (m)"), (axes[1], "chi", f"Knickpoint chi (m$^{{{2 * ref:.1f}}}$)")):
+    ax.scatter(kp.easting_km, kp[col], s=14, c=ORANGE, alpha=0.8, linewidths=0)
+    ax.set(xlabel="Easting (km, UTM 48S)", ylabel=lab)
+axes[0].set_title(f"{len(kp)} trunk knickpoints in {kp.basin.nunique()} basins", loc="left")
+axes[1].set_title("Same, as chi from the basin outlet", loc="left")
+tz = nodes.z[nodes.trunk == 1]
+zbins = np.arange(0, max(tz.max(), 100) + 100, 100)
+axes[2].hist(kp.z, bins=zbins, weights=np.full(len(kp), 1 / max(len(kp), 1)), color=ORANGE, alpha=0.6, label="knickpoints")
+axes[2].hist(tz, bins=zbins, weights=np.full(len(tz), 1 / len(tz)), histtype="step", color=INK, linewidth=1.2, label="all trunk channel")
+axes[2].set(xlabel="Elevation (m), 100 m bins", ylabel="share")
+axes[2].set_title("Knickpoint elevations against trunk channel", loc="left")
+axes[2].legend(fontsize=7)
+savefig(fig, out, "fig11_knickpoints")
+
 # Profile atlas: the largest basins, long profile and chi plot.
-nodes = pd.read_csv(out / "channel_nodes.csv")
-kp = pd.read_csv(out / "knickpoints.csv")
 top = bas.sort_values("area_km2", ascending=False).head(R["atlas_n_basins"])
 with PdfPages(out / "figures" / "profile_atlas.pdf") as pdf:
     for start in range(0, len(top), 3):
@@ -283,4 +373,4 @@ with PdfPages(out / "figures" / "profile_atlas.pdf") as pdf:
 
 log(out, "\n## Step 4 - relationships and figures")
 log(out, f"- {len(stats)} test results in stats.csv; binned tables in ksn_by_easting.csv and ksn_by_azimuth.csv; regression in concavity_ols.csv.")
-log(out, f"- Figures 1-7 as PNG and PDF, and profile_atlas.pdf for the {len(top)} largest basins, in figures/.")
+log(out, f"- Figures 1-7 and 9-11 as PNG and PDF, and profile_atlas.pdf for the {len(top)} largest basins, in figures/.")
