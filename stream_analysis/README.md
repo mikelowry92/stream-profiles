@@ -64,11 +64,13 @@ only affects later steps.
 | `ksn_elevation_trend_by_basin.csv` | basin with at least 5 segments | Rank correlation of segment ksn with elevation inside the basin (positive = steeper upstream). |
 | `ksn_by_axis_angle.csv` | longitude band and angle bin | Median and quartiles of segment ksn by angle between flow direction and the 195° axis. |
 | `terrace_vs_ksn.csv`, `terrace_stats.csv` | listed stream; test | Only if `terrace_rates.csv` is present: uplift rate, matched basin, match distance, basin median ksn; and the rank correlations. |
+| `segments_lithology.csv`, `basins_lithology.csv` | segment; basin | Only if geology shapefiles are present: map unit, formation and lithology class, and ksn relative to its class, unit and easting bin. |
+| `ksn_by_lithology.csv`, `ksn_lithology_easting.csv`, `lithology_stats.csv` | class; easting bin; test | ksn by lithology class; ksn along the coast as measured and with rock type held fixed; the tests and R² values. |
 | `stats.csv` | test | Every statistical test: what was tested, at which level, statistic, p, n. |
 | `concavity_ols.csv` | predictor | Regression of concavity on all factors together. |
 | `validation_tecdem.csv` | TecDEM trace | ksn from TecDEM's stored profile and from this pipeline on the same trace. |
 | `streams.gpkg` | | GIS layers in one GeoPackage (opens in QGIS and ArcGIS Pro): `basins`, `segments_1km`, `trunks`, `outlets_all`, `knickpoints`, `tecdem_traces`, all with the attributes above. |
-| `figures/` | | Figures 1-13 as PNG and PDF, and `profile_atlas.pdf` (long profile and chi plot for the 40 largest basins). |
+| `figures/` | | Figures 1-14 as PNG and PDF, and `profile_atlas.pdf` (long profile and chi plot for the 40 largest basins). |
 | `provenance.json` | | DEM file name, size and SHA-256 checksum, code version, the full configuration, and the version of every package. |
 | `run_log.md` | | What this run did, in words and counts. |
 | `dem_work.tif`, `mask.tif`, `basins.tif`, `basins_base.csv`, `chi_grid.npy` | | Intermediate grids and tables. |
@@ -115,6 +117,13 @@ traces, and writes both values side by side.
 (columns `stream,rate_mm_yr,mouth_lon,mouth_lat`). Step 6 matches each mouth to a coastal basin and compares the rate
 with that basin's median ksn (`fig13_terrace_vs_ksn`). The file ships with the ten rates from the earlier re-analysis:
 check every row, and replace or extend it when new terrace results are available. Delete the file to skip the step.
+
+**Rock type.** Make a folder `geology/` in this folder and unzip the geological map shapefiles into it (polygons with
+columns `SYMBOLS`, `FORMATION` and `CLASS_LITH`). Step 7 then gives every segment a map unit and lithology class and
+compares ksn with and without rock type held fixed (`fig14_lithology`). The folder is ignored by git. Before citing,
+establish where the map comes from: the files tested were downloaded from an aggregator site and appear to be the
+Geological Agency of Indonesia's digital geology compiled from its systematic map sheets; the original publisher,
+scale and licence need confirming. `lithology_classes.csv` lists the class labels that are merged.
 
 The published Table 1 values are **not** compared automatically, because the trace numbers in that file do not line up
 with the stream numbers in Table 1. If you can say which trace is which Table 1 stream (the traces are in
