@@ -48,6 +48,12 @@ r = st.spearmanr(seg.easting_km, seg.ksn)
 record("ksn vs easting", "segment", "Spearman rho", r.statistic, r.pvalue, len(seg), NOT_INDEP)
 r = st.spearmanr(bas.easting_km, bas.ksn)
 record("ksn vs easting", "basin", "Spearman rho", r.statistic, r.pvalue, len(bas), "basin chi-plot ksn against basin-centroid easting")
+# Spearman only detects a steady rise or fall. This asks whether easting bins differ at all, which also catches a hump.
+groups = [g.ksn.to_numpy() for _, g in bas.groupby(np.floor(bas.easting_km / w) * w) if len(g) >= 5]
+if len(groups) >= 2:
+    r = st.kruskal(*groups)
+    record("ksn vs easting", "basin", f"Kruskal-Wallis H across the {len(groups)} {w} km bins with >= 5 basins", r.statistic, r.pvalue, sum(map(len, groups)),
+           "basin chi-plot ksn by bin of basin-centroid easting; detects any difference between bins, not only a trend")
 
 # ---------------- ksn against flow direction ----------------
 k = R["azimuth_sectors"]
